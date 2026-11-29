@@ -73,7 +73,7 @@ public static class DependencyInjection
             .Bind(configuration.GetSection(CalendarioOperacionalEstoque.SectionName))
             .Validate(
                 options => CalendarioOperacionalEstoque.ZonaValida(options.TimeZoneId),
-                "The stock operational time zone must be a valid time zone identifier.")
+                "Estoque:Calendario:TimeZoneId must be a valid time zone identifier.")
             .ValidateOnStart();
         services.AddSingleton<ICalendarioOperacionalEstoque, CalendarioOperacionalEstoque>();
         services.AddScoped<IClienteRepository, ClienteRepository>();
@@ -149,7 +149,7 @@ public static class DependencyInjection
             .Validate(
                 options => !string.IsNullOrWhiteSpace(options.RootPath)
                     && Path.IsPathFullyQualified(options.RootPath),
-                "Product image storage RootPath must be an absolute path.")
+                "ProductImages:Storage:RootPath must be an absolute path.")
             .ValidateOnStart();
         services.AddSingleton<IArmazenamentoImagemProduto, ArmazenamentoLocalImagemProduto>();
         services.AddScoped<LimpezaImagensProduto>();
@@ -252,9 +252,9 @@ public static class DependencyInjection
         services.AddOptions<ExpiracaoPedidosWorkerOptions>()
             .Bind(expiracaoWorkerSection)
             .Validate(options => options.CycleInterval >= TimeSpan.FromSeconds(5)
-                && options.CycleInterval <= TimeSpan.FromHours(1), "Invalid order expiration interval.")
-            .Validate(options => options.BatchSize is >= 1 and <= 100, "Invalid order expiration batch size.")
-            .Validate(options => options.MaxPagesPerCycle is >= 1 and <= 20, "Invalid order expiration page limit.")
+                && options.CycleInterval <= TimeSpan.FromHours(1), "ExpiracaoPedidosWorker:CycleInterval must be between 5 seconds and 1 hour.")
+            .Validate(options => options.BatchSize is >= 1 and <= 100, "ExpiracaoPedidosWorker:BatchSize must be between 1 and 100.")
+            .Validate(options => options.MaxPagesPerCycle is >= 1 and <= 20, "ExpiracaoPedidosWorker:MaxPagesPerCycle must be between 1 and 20.")
             .ValidateOnStart();
         if (expiracaoWorkerSection.GetValue<bool>(nameof(ExpiracaoPedidosWorkerOptions.Enabled)))
         {
@@ -267,11 +267,11 @@ public static class DependencyInjection
             .Validate(
                 options => options.CycleInterval >= EmailOutboxBackgroundServiceOptions.MinimumCycleInterval
                     && options.CycleInterval <= EmailOutboxBackgroundServiceOptions.MaximumCycleInterval,
-                "Email outbox worker cycle interval is outside the supported range.")
+                "EmailOutboxWorker:CycleInterval must be between 1 second and 5 minutes.")
             .Validate(
                 options => options.BatchSize is >= EmailOutboxBackgroundServiceOptions.MinimumBatchSize
                     and <= EmailOutboxBackgroundServiceOptions.MaximumBatchSize,
-                "Email outbox worker batch size is outside the supported range.")
+                "EmailOutboxWorker:BatchSize must be between 1 and 100.")
             .ValidateOnStart();
 
         var outboxWorkerOptions = outboxWorkerSection.Get<EmailOutboxBackgroundServiceOptions>()
