@@ -111,7 +111,7 @@
               }
             }
             <label>Valor da entrega (R$) (obrigatório)
-              <input name="tarifa" [(ngModel)]="cidade().tarifa" inputmode="decimal" placeholder="12,50"
+              <input appFormato="moeda" name="tarifa" [(ngModel)]="cidade().tarifa" inputmode="numeric" placeholder="12,50"
                 required aria-describedby="tarifa-ajuda" />
               <small id="tarifa-ajuda">Valor padrão cobrado antes de eventuais promoções de frete.</small>
             </label>

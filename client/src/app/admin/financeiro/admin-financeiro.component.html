@@ -448,7 +448,7 @@
             } @else {
             <label
               >Valor (R$)
-              <input name="valor" inputmode="decimal" maxlength="27" [(ngModel)]="valor" required
+              <input appFormato="moeda" name="valor" inputmode="numeric" [(ngModel)]="valor" required
             /></label>
             }
             @if (formulario === 'pagar') {

@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../../shared/formato-input.directive';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   ChangeDetectorRef,
@@ -100,7 +101,7 @@ function tentativaIntegra(tentativa: TentativaFinanceira): boolean {
 }
 
 @Component({
-  imports: [
+  imports: [FormatoInputDirective,
     AdminWorkspaceComponent,
     FormsModule,
     DatePipe,

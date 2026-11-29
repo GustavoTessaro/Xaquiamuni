@@ -19,10 +19,25 @@
           <h2 id="contato-whatsapp-titulo">WhatsApp</h2>
           <p>Use o número do atendimento comercial da loja, com código do país e DDD.</p>
           <fieldset class="campos" [disabled]="ocupado() || conflito() || !!tentativa()">
-            <label>Número comercial
-              <input type="tel" [ngModel]="dados.whatsApp" name="numero" maxlength="40" placeholder="+55 DDD e número"
-                (ngModelChange)="alterar({ whatsApp: $event, whatsAppConfirmado: false, whatsAppHabilitado: false })" />
-            </label>
+            <label class="opcao"><input type="checkbox" name="internacional" [ngModel]="internacional()"
+              (ngModelChange)="modoInternacional.set($event)" /> Usar telefone internacional</label>
+            @if (internacional()) {
+              <label>Telefone internacional
+                <input type="tel" name="numero" [ngModel]="dados.whatsApp" maxlength="40"
+                  placeholder="+ código do país e telefone" (ngModelChange)="editarWhatsApp($event, 'internacional')" />
+              </label>
+            } @else {
+              <label>País <input value="Brasil (+55)" readonly /></label>
+              <label>DDD
+                <input type="tel" inputmode="numeric" name="ddd" maxlength="2" [ngModel]="numeroBrasil().slice(3, 5).trim()"
+                  placeholder="54" (paste)="colarWhatsApp($event)" (ngModelChange)="editarWhatsApp($event, 'ddd')" />
+              </label>
+              <label>Número comercial
+                <input type="tel" inputmode="numeric" name="numero" [ngModel]="formatarLocal(numeroBrasil().slice(5))"
+                  (paste)="colarWhatsApp($event)" (ngModelChange)="editarWhatsApp($event, 'local')" />
+              </label>
+            }
+            @if (dados.whatsApp) { <p>Número completo: <strong>{{ formatarTelefone(dados.whatsApp) }}</strong></p> }
             <label class="opcao"><input type="checkbox" name="confirmado" [ngModel]="dados.whatsAppConfirmado"
               (ngModelChange)="alterar($event ? { whatsAppConfirmado: true } : { whatsAppConfirmado: false, whatsAppHabilitado: false })" />
               Conferi que o número está correto</label>

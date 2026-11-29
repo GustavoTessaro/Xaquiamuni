@@ -72,9 +72,9 @@ describe('BrlCurrencyInputComponent', () => {
     expect(input().value).toBe('R$ 10.000.000.000.000.000,01');
   });
 
-  it('uses a text decimal input and preserves touched, dirty and disabled states', () => {
+  it('uses a numeric keyboard and preserves touched, dirty and disabled states', () => {
     expect(input().type).toBe('text');
-    expect(input().getAttribute('inputmode')).toBe('decimal');
+    expect(input().getAttribute('inputmode')).toBe('numeric');
     expect(control.pristine).toBe(true);
 
     enter('1500');

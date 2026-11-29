@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../../shared/formato-input.directive';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
@@ -16,7 +17,7 @@ import { AdminWorkspaceComponent } from '../admin-workspace.component';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AdminWorkspaceComponent, ReactiveFormsModule],
+  imports: [FormatoInputDirective, AdminWorkspaceComponent, ReactiveFormsModule],
   templateUrl: './admin-fornecedores.component.html',
 })
 export class AdminFornecedoresComponent {

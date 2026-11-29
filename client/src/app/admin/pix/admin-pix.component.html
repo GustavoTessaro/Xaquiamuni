@@ -103,6 +103,8 @@
               <input
                 id="pix-chave"
                 formControlName="chavePix"
+                [appFormato]="formulario.controls.tipoChave.value === 'Telefone' ? 'telefone-pix' : 'decimal'"
+                [attr.inputmode]="formulario.controls.tipoChave.value === 'Telefone' ? 'tel' : null"
                 required
                 maxlength="77"
                 autocomplete="off"

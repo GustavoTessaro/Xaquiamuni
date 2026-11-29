@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from './formato-input.directive';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -17,7 +18,7 @@ const novaProposta = () => ({
 });
 
 @Component({
-  imports: [DatePipe, NgTemplateOutlet, FormsModule, RouterLink, AdminWorkspaceComponent, FretePedidoComponent],
+  imports: [FormatoInputDirective, DatePipe, NgTemplateOutlet, FormsModule, RouterLink, AdminWorkspaceComponent, FretePedidoComponent],
   templateUrl: './cotacoes-correios.component.html',
   styles: `
     :host { display: block; }

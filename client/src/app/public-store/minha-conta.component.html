@@ -68,7 +68,7 @@
                 <small id="conta-nome-erro">{{ erros()['nomeCompleto']?.[0] ||
                   (dados.controls.nomeCompleto.touched && dados.controls.nomeCompleto.invalid ? 'Informe o nome completo.' : '') }}</small>
                 <label for="conta-telefone">Telefone</label>
-                <input id="conta-telefone" formControlName="telefone" type="tel" autocomplete="tel" required
+                <input inputmode="tel" id="conta-telefone" appFormato="telefone" formControlName="telefone" type="tel" autocomplete="tel" required
                   aria-describedby="conta-telefone-erro"
                   [attr.aria-invalid]="!!erros()['telefone'] || (dados.controls.telefone.touched && dados.controls.telefone.invalid)">
                 <small id="conta-telefone-erro">{{ erros()['telefone']?.[0] ||

@@ -14,6 +14,7 @@ import {
   ValidationErrors,
   Validator,
 } from '@angular/forms';
+import { exibirMoeda, moedaDigitada } from '../../shared/formato-input.directive';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -37,13 +38,15 @@ import {
       [value]="displayValue"
       [disabled]="disabled"
       [required]="required()"
+      [readOnly]="readonly()"
       [attr.aria-invalid]="invalid() ? 'true' : null"
       [attr.aria-describedby]="describedBy()"
       type="text"
-      inputmode="decimal"
+      inputmode="numeric"
       autocomplete="off"
       placeholder="R$ 0,00"
       (input)="handleInput($event)"
+      (paste)="handlePaste($event)"
       (blur)="handleBlur()"
       class="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-slate-900 shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-100"
     />
@@ -55,6 +58,7 @@ export class BrlCurrencyInputComponent implements ControlValueAccessor, Validato
   readonly invalid = input(false);
   readonly describedBy = input<string | null>(null);
   readonly required = input(false);
+  readonly readonly = input(false);
 
   protected displayValue = '';
   protected disabled = false;
@@ -133,6 +137,25 @@ export class BrlCurrencyInputComponent implements ControlValueAccessor, Validato
     this.onTouched();
   }
 
+  protected handlePaste(event: ClipboardEvent): void {
+    const campo = event.currentTarget as HTMLInputElement;
+    const texto = event.clipboardData?.getData('text');
+    if (campo.readOnly || !texto || !texto.includes(',') || campo.selectionStart !== 0
+      || campo.selectionEnd !== campo.value.length) return;
+    const decimal = moedaDigitada(texto, true);
+    event.preventDefault();
+    if (!/^\d+,\d{1,2}$/.test(decimal)) {
+      this.displayValue = exibirMoeda(decimal);
+      campo.value = this.displayValue;
+      this.setPrecisionError(true);
+      this.onChange(null);
+      return;
+    }
+    const [inteiro, fracao] = decimal.split(',');
+    campo.value = inteiro + fracao.padEnd(2, '0');
+    this.handleInput(event);
+  }
+
   private parseDigits(digits: string): { value: number | null; precisionError: boolean } {
     if (!digits) {
       return { value: null, precisionError: false };
@@ -152,8 +175,7 @@ export class BrlCurrencyInputComponent implements ControlValueAccessor, Validato
     const normalized = digits.replace(/^0+(?=\d)/, '');
     const whole = normalized.length > 2 ? normalized.slice(0, -2) : '0';
     const fraction = normalized.slice(-2).padStart(2, '0');
-    const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-    return `R$ ${grouped},${fraction}`;
+    return exibirMoeda(`${whole},${fraction}`);
   }
 
   private countDigits(value: string): number {

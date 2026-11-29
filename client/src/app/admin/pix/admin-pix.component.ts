@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../../shared/formato-input.directive';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -42,7 +43,7 @@ const formatos: Record<Exclude<DadosPix['tipoChave'], 'Cnpj'>, RegExp> = {
 
 @Component({
   selector: 'app-admin-pix',
-  imports: [AdminWorkspaceComponent, ReactiveFormsModule, RouterLink],
+  imports: [FormatoInputDirective, AdminWorkspaceComponent, ReactiveFormsModule, RouterLink],
   templateUrl: './admin-pix.component.html',
   styleUrl: '../admin-atendimento.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

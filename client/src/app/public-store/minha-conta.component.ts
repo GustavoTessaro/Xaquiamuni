@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../shared/formato-input.directive';
 import { ConsultaCepComponent } from '../shared/consulta-cep.component';
 import { formatarCep } from '../core/consulta-cep.service';
 import { DOCUMENT } from '@angular/common';
@@ -21,7 +22,7 @@ const enderecoVazio = { cep: '', uf: '', cidade: '', bairro: '', logradouro: '',
 
 @Component({
   selector: 'app-minha-conta',
-  imports: [RouterLink, ReactiveFormsModule, ConsultaCepComponent, ContatoLojaComponent],
+  imports: [FormatoInputDirective, RouterLink, ReactiveFormsModule, ConsultaCepComponent, ContatoLojaComponent],
   templateUrl: './minha-conta.component.html',
   styleUrl: './minha-conta.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

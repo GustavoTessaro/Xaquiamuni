@@ -98,8 +98,8 @@
                 <div>
                   <label for="telefone" class="field-label">Telefone</label>
                   <input id="telefone" name="telefone" class="field-control" type="tel" inputmode="tel"
-                    formControlName="telefone" autocomplete="tel" placeholder="(11) 91234-5678"
-                    maxlength="20" required (input)="maskPhone($event)"
+                    appFormato="telefone" formControlName="telefone" autocomplete="tel" placeholder="(11) 91234-5678"
+                    required
                     [attr.aria-invalid]="fieldInvalid(form.controls.telefone) || !!serverFieldError('telefone')"
                     aria-describedby="telefone-error telefone-server-error">
                   @if (fieldInvalid(form.controls.telefone)) {

@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../../shared/formato-input.directive';
 import { converterData, emCentesimos, paraDataLocal, textoDecimal } from './formato-promocao';
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -18,7 +19,7 @@ const vazio: Formulario = { produtoId: '', tipo: 'Percentual', escopo: 'TodasVar
 @Component({
   selector: 'app-admin-promocoes',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AdminWorkspaceComponent, DatePipe, FormsModule],
+  imports: [FormatoInputDirective, AdminWorkspaceComponent, DatePipe, FormsModule],
   templateUrl: './admin-promocoes.component.html',
   styleUrl: './admin-promocoes.component.css',
 })

@@ -246,7 +246,53 @@ try {
   }
 
   if (dados.demonstracaoLimpa) {
+    await login(c, dados.clienteInicial, '/api/auth');
     await login(a, admin, '/api/admin/auth');
+    const testarCampo = async (browser, seletor, entrada, esperado) => {
+      await waitFor(() => browser.ev(`!!document.querySelector(${JSON.stringify(seletor)})`), seletor);
+      await browser.ev(`(() => {
+        const campo = document.querySelector(${JSON.stringify(seletor)});
+        campo.focus();
+        campo.value = ${JSON.stringify(entrada)};
+        campo.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await waitFor(() => browser.ev(`document.querySelector(${JSON.stringify(seletor)})?.value === ${JSON.stringify(esperado)}`),
+        `Formato de ${seletor}`);
+    };
+    const abrirFormulario = async rotulo => {
+      const botao = `[...document.querySelectorAll('main button')].find(b => !b.disabled && b.textContent.trim() === ${JSON.stringify(rotulo)})`;
+      await waitFor(() => a.ev(`!!(${botao})`), rotulo);
+      await a.ev(`(${botao}).click()`);
+    };
+    for (const width of [375, 1280]) {
+      for (const browser of [a, c]) {
+        await call('Emulation.setDeviceMetricsOverride', { width, height: 900, mobile: false, deviceScaleFactor: 1 }, browser.sessionId);
+      }
+      await a.ir('/admin/promocoes-frete');
+      if (width === 1280) {
+        await waitFor(() => a.ev("!!document.querySelector('.admin-theme-toggle')"), 'menu de tema ADMIN');
+        await a.ev("document.querySelector('.admin-theme-toggle').click()");
+      }
+      await abrirFormulario('Nova campanha');
+      await testarCampo(a, 'input[name=subtotal]', '123456', 'R$ 1.234,56');
+      await a.ir('/admin/configuracoes/atendimento');
+      await testarCampo(a, 'input[name=tarifa]', '1250', 'R$ 12,50');
+      await a.ir('/admin/fornecedores');
+      await abrirFormulario('Novo fornecedor');
+      await testarCampo(a, 'input[formcontrolname=telefone]', '5433334444', '(54) 3333-4444');
+      await a.ir('/admin/configuracoes/contato');
+      await testarCampo(a, 'input[name=ddd]', '51', '51');
+      await testarCampo(a, 'input[name=numero]', '999999999', '99999-9999');
+      assert.ok(await a.ev("document.querySelector('main').textContent.includes('+55 (51) 99999-9999')"));
+      await a.ir('/admin/produtos');
+      await abrirFormulario('Novo produto');
+      await testarCampo(a, '#default-variant-price', '123456', 'R$ 1.234,56');
+      await c.ir('/minha-conta');
+      await waitFor(() => c.ev("!!document.querySelector('button[aria-label^=Editar][aria-label$=pessoais]')"), 'Minha conta do cliente inicial');
+      assert.ok(await c.ev("!!document.querySelector('button[aria-label^=Cadastrar][aria-label$=padrão]')"));
+      await c.ev("document.querySelector('button[aria-label^=Editar][aria-label$=pessoais]').click()");
+      await testarCampo(c, '#conta-telefone', '54999999999', '(54) 99999-9999');
+    }
     for (const rota of ['/admin', '/admin/categorias', '/admin/produtos', '/admin/fornecedores',
       '/admin/estoque/insumos', '/admin/compras', '/admin/receitas', '/admin/producao',
       '/admin/estoque/produtos-acabados', '/admin/pedidos', '/admin/cotacoes-correios',
@@ -344,6 +390,25 @@ try {
     });
     assert.equal(statusInsumo, 201);
     const insumoId = material.resumo.insumoId;
+    for (const width of [375, 1280]) {
+      await call('Emulation.setDeviceMetricsOverride', { width, height: 900, mobile: false, deviceScaleFactor: 1 }, a.sessionId);
+      await a.ir('/admin/estoque/insumos/entradas?insumoId=' + insumoId);
+      await testarCampo(a, '#stock-entry-cost', '0', 'R$ 0,00');
+      await a.ir('/admin/compras');
+      await abrirFormulario('Nova compra');
+      await testarCampo(a, 'input[name=valor-0]', '1234', 'R$ 12,34');
+      await a.ir('/admin/financeiro');
+      await abrirFormulario('Lançamentos');
+      await abrirFormulario('Novo lançamento');
+      await testarCampo(a, 'input[name=valor]', '123456', 'R$ 1.234,56');
+      await a.ir('/admin/vendas-externas');
+      await abrirFormulario('Nova venda');
+      await waitFor(() => a.ev("document.querySelector('select[name=produto]')?.options.length > 1"), 'Produtos disponíveis para venda externa');
+      await a.ev("const campo = document.querySelector('select[name=produto]'); campo.selectedIndex = 1; campo.dispatchEvent(new Event('change', { bubbles: true }));");
+      await abrirFormulario('Adicionar item');
+      await testarCampo(a, 'input[name=preco-0]', '2000', 'R$ 20,00');
+      await testarCampo(a, 'input[name=desconto-0]', '100', 'R$ 1,00');
+    }
     assert.equal((await requisitar(a, '/api/admin/compras-materias-primas', 'POST', {
       fornecedorId: fornecedor.id, dataCompra: '2026-11-20',
       linhas: [{ kit: null, quantidade: 1, valorTotal: 12, componentes: [

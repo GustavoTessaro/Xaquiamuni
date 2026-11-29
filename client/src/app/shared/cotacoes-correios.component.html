@@ -172,7 +172,7 @@
             <p>Use o CEP de destino, o peso e as dimensões para consultar o frete no site dos Correios. Depois, informe o resultado abaixo.</p>
             <a [href]="siteCorreios" target="_blank" rel="noopener noreferrer">Consultar preços e prazos nos Correios (nova aba)</a>
             <label>Serviço postal <input name="servico" [(ngModel)]="proposta.servico" required maxlength="60" /></label>
-            <label>Frete original (R$) <input name="frete" [(ngModel)]="proposta.frete" required inputmode="decimal" placeholder="12,90" /></label>
+            <label>Frete original (R$) <input appFormato="moeda" name="frete" [(ngModel)]="proposta.frete" required inputmode="numeric" placeholder="12,90" /></label>
             <label>Prazo estimado de transporte (dias) <input type="number" name="prazo" [(ngModel)]="proposta.prazoDias" required min="1" /></label>
             <label>Válida até (opcional) <input type="datetime-local" name="validade" [(ngModel)]="proposta.validade" /></label>
             <p>Em branco, vale o prazo padrão de Entregas e fretes.</p>

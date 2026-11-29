@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../../../shared/formato-input.directive';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
@@ -90,7 +91,7 @@ const PAGE_SIZE = 20;
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AdminWorkspaceComponent, ReactiveFormsModule, RouterLink],
+  imports: [FormatoInputDirective, AdminWorkspaceComponent, ReactiveFormsModule, RouterLink],
   selector: 'app-admin-entrada-insumo',
   styleUrl: './admin-entrada-insumo.component.css',
   templateUrl: './admin-entrada-insumo.component.html',

@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../../shared/formato-input.directive';
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
@@ -25,7 +26,7 @@ const novoFormulario = (): Formulario => ({
 
 @Component({
   selector: 'app-admin-promocoes-frete',
-  imports: [AdminWorkspaceComponent, DatePipe, FormsModule],
+  imports: [FormatoInputDirective, AdminWorkspaceComponent, DatePipe, FormsModule],
   templateUrl: './admin-promocoes-frete.component.html',
   styleUrl: './admin-promocoes.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

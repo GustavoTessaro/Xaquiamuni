@@ -27,11 +27,11 @@
           </label>
           @if (f.tipo !== 'FreteGratis') {
             <label>{{ f.tipo === 'Percentual' ? 'Desconto (%)' : 'Desconto (R$)' }}
-              <input name="valor" inputmode="decimal" [ngModel]="f.valor" (ngModelChange)="atualizar('valor', $event)" required>
+              <input [appFormato]="f.tipo === 'ValorFixo' ? 'moeda' : 'decimal'" name="valor" [attr.inputmode]="f.tipo === 'ValorFixo' ? 'numeric' : 'decimal'" [ngModel]="f.valor" (ngModelChange)="atualizar('valor', $event)" required>
             </label>
           }
           <label>Subtotal mínimo (R$)
-            <input name="subtotal" inputmode="decimal" [ngModel]="f.subtotal" (ngModelChange)="atualizar('subtotal', $event)" required>
+            <input appFormato="moeda" name="subtotal" inputmode="numeric" [ngModel]="f.subtotal" (ngModelChange)="atualizar('subtotal', $event)" required>
           </label>
           <label>Início (opcional)
             <input name="inicio" type="datetime-local" [ngModel]="f.inicio" (ngModelChange)="atualizar('inicio', $event)">

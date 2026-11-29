@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../../shared/formato-input.directive';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -47,7 +48,7 @@ const hoje = () => {
 const centavos = (valor: string) => decimalEscalado(valor, 2, 17);
 
 @Component({
-  imports: [FormsModule, RouterLink, AdminWorkspaceComponent],
+  imports: [FormatoInputDirective, FormsModule, RouterLink, AdminWorkspaceComponent],
   templateUrl: './admin-vendas-externas.component.html',
 })
 export class AdminVendasExternasComponent {

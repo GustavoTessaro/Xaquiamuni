@@ -57,10 +57,10 @@ public static class DemonstracaoLocal
             Console.WriteLine($"CEP simulado aceito: {AmbienteDemonstracao.Cep} · Vacaria/RS · Rua da Demonstração, 100, Bairro de Teste.");
             Console.WriteLine(comDadosExemplo
                 ? "Retirada, entrega própria fictícia, cotação postal manual e PIX fictício estão configurados. Há cadastros para testar exclusões."
-                : "Cadastre a loja pelo painel ADMIN. Para experimentar uma compra, cadastre também um cliente na vitrine.");
+                : "Cadastre a loja pelo painel ADMIN. Use o cliente de teste ou cadastre outro pela vitrine.");
             Console.WriteLine("E-mails em memória. Workers de e-mail e expiração desabilitados. Nenhum envio, pagamento ou postagem real.");
             Console.WriteLine("Copiar para a área de transferência: 1 e-mail ADMIN, 2 senha ADMIN.");
-            if (comDadosExemplo) Console.WriteLine("3 e-mail CLIENTE, 4 senha CLIENTE.");
+            Console.WriteLine("3 e-mail CLIENTE, 4 senha CLIENTE.");
             Console.WriteLine("5 copiar o próximo link local de confirmação de e-mail, 6 limpar.");
             Console.WriteLine("7 copiar o próximo link local de recuperação de senha.");
             Console.WriteLine("Depois de colar, pressione 6. Para encerrar, pressione Q ou Ctrl+C.");
@@ -204,8 +204,8 @@ public static class DemonstracaoLocal
                 {
                     '1' => ambiente.Admin.Email,
                     '2' => ambiente.Admin.Senha,
-                    '3' => ambiente.Exemplo?.Cliente.Email,
-                    '4' => ambiente.Exemplo?.Cliente.Senha,
+                    '3' => ambiente.Cliente.Email,
+                    '4' => ambiente.Cliente.Senha,
                     '5' => await ambiente.ProximaConfirmacaoAsync(token),
                     '6' => "",
                     '7' => await ambiente.ProximaRecuperacaoAsync(token),
@@ -255,6 +255,7 @@ internal sealed class AmbienteDemonstracao(
     internal ContaE2E Admin { get; } = admin;
     internal string NomeBanco => banco.NomeBanco;
     internal string ConexaoIsolada => banco.ConexaoIsolada;
+    internal required ContaE2E Cliente { get; init; }
     internal DadosExemplo? Exemplo { get; init; }
 
     internal sealed record DadosExemplo(ContaE2E Cliente, JornadaCompraE2E Jornada, object ProdutoPrincipal);
@@ -278,12 +279,14 @@ internal sealed class AmbienteDemonstracao(
                     ["88500000"] = new("4209300", "Lages", "SC")
                 }, cepsIndisponiveis: ["99999998"]);
             var admin = await host.CriarContaAsync(XaquiamuniRoles.Administrador);
+            var cliente = await host.CriarContaAsync(XaquiamuniRoles.Cliente);
             await using var scope = host.Services.CreateAsyncScope();
             var services = scope.ServiceProvider;
             services.GetRequiredService<IOptions<EmailConfirmationEmailOptions>>().Value.PublicFrontendBaseUrl = host.Origin;
             return new AmbienteDemonstracao(banco, host, temporario, admin, inventarioInicial)
             {
-                Exemplo = comDadosExemplo ? await SemearExemploAsync(host, services, admin) : null,
+                Cliente = cliente,
+                Exemplo = comDadosExemplo ? await SemearExemploAsync(host, services, admin, cliente) : null,
             };
         }
         catch (Exception inicio)
@@ -294,9 +297,8 @@ internal sealed class AmbienteDemonstracao(
         }
     }
 
-    private static async Task<DadosExemplo> SemearExemploAsync(HostE2ECompra host, IServiceProvider services, ContaE2E admin)
+    private static async Task<DadosExemplo> SemearExemploAsync(HostE2ECompra host, IServiceProvider services, ContaE2E admin, ContaE2E cliente)
     {
-        var cliente = await host.CriarContaAsync(XaquiamuniRoles.Cliente);
         var dados = new JornadaCompraE2E(host, new RelogioJornadaCompra(), admin.Id, cliente.Email);
         var produtoPrincipal = await dados.SemearAsync("Sabonete demonstração", "Sabonetes demonstração");
         await new JornadaCompraE2E(host, new RelogioJornadaCompra(), admin.Id, cliente.Email)

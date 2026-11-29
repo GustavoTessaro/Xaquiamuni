@@ -46,7 +46,7 @@
             </select>
           </label>
           <label>{{ f.tipo === 'Percentual' ? 'Desconto (%)' : 'Novo preço (R$)' }}
-            <input name="valor" inputmode="decimal" maxlength="32" required [ngModel]="f.valor" (ngModelChange)="alterar({ valor: $event })"
+            <input [appFormato]="f.tipo === 'PrecoFixo' ? 'moeda' : 'decimal'" name="valor" [attr.inputmode]="f.tipo === 'PrecoFixo' ? 'numeric' : 'decimal'" required [ngModel]="f.valor" (ngModelChange)="alterar({ valor: $event })"
               [placeholder]="f.tipo === 'Percentual' ? '12,5' : '19,90'" />
           </label>
           <label>Início (opcional)

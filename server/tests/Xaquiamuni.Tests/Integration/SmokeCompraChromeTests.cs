@@ -117,11 +117,14 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
             {
                 var db = escopo.ServiceProvider.GetRequiredService<XaquiamuniDbContext>();
                 Assert.Empty(await db.Database.GetPendingMigrationsAsync());
-                Assert.Equal(demo.Admin.Id, (await db.Users.SingleAsync()).Id);
+                Assert.Equal(new[] { demo.Admin.Id, demo.Cliente.Id }.Order(),
+                    (await db.Users.Where(user => user.EmailConfirmed).Select(user => user.Id).ToArrayAsync()).Order());
+                Assert.Equal(2, await db.Users.CountAsync());
+                Assert.Equal(demo.Cliente.Id, (await db.ClientePerfis.SingleAsync()).UserId);
                 Assert.Equal(new[] { XaquiamuniRoles.Administrador, XaquiamuniRoles.Cliente },
                     await db.Roles.OrderBy(r => r.Name).Select(r => r.Name).ToArrayAsync());
-                Assert.Single(await db.UserRoles.ToListAsync());
-                var tabelasTecnicas = new[] { "AspNetUsers", "AspNetRoles", "AspNetUserRoles" };
+                Assert.Equal(2, await db.UserRoles.CountAsync());
+                var tabelasTecnicas = new[] { "AspNetUsers", "AspNetRoles", "AspNetUserRoles", db.Model.FindEntityType(typeof(ClientePerfil))!.GetTableName()! };
                 var tabelasVazias = db.Model.GetEntityTypes().Select(t => t.GetTableName())
                     .OfType<string>().Distinct().Except(tabelasTecnicas);
                 foreach (var tabela in tabelasVazias)
@@ -130,13 +133,13 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
                     var sql = $"SELECT COUNT(*) AS [Value] FROM [{tabela.Replace("]", "]]")}]";
                     Assert.True(await db.Database.SqlQueryRaw<int>(sql).SingleAsync() == 0, tabela);
                 }
-                output.WriteLine($"{tabelasVazias.Count()} tabelas mapeadas vazias, 1 ADMIN e 2 papéis.");
+                output.WriteLine($"{tabelasVazias.Count()} tabelas mapeadas vazias, 1 ADMIN, 1 CLIENTE confirmado e 2 papéis.");
             }
             var script = Path.Combine(EncontrarRepositorio(), "server", "tests", "Xaquiamuni.Tests", "Integration", "chrome-compra-smoke.mjs");
             await RodarChromeAsync(script, new
             {
                 origin = demo.Host.Origin, pinSpki = demo.Host.PinSpki, chromePath = DemonstracaoLocal.CaminhoChrome(),
-                profile = Path.Combine(temporario, "chrome-validacao"), admin = demo.Admin, demonstracaoLimpa = true,
+                profile = Path.Combine(temporario, "chrome-validacao"), admin = demo.Admin, clienteInicial = demo.Cliente, demonstracaoLimpa = true,
             }, fluxo: null, demo: demo);
         }
         Assert.False(Directory.Exists(temporario));

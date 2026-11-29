@@ -196,10 +196,10 @@
                 <label class="grid min-w-0 gap-1"
                   >Preço unitário (R$)
                   <input
-                    inputmode="decimal"
+                    inputmode="numeric"
                     [name]="'preco-' + i"
                     [attr.name]="'preco-' + i"
-                    [ngModel]="linha.preco"
+                    appFormato="moeda" [ngModel]="linha.preco"
                     (ngModelChange)="atualizar(linha.opcao.id, { preco: $event })"
                     class="min-h-11 w-full rounded-lg border border-slate-400 px-2 focus-visible:outline-2"
                   />
@@ -207,7 +207,8 @@
                 <label class="grid min-w-0 gap-1"
                   >Desconto do item (R$)
                   <input
-                    inputmode="decimal"
+                    appFormato="moeda"
+                    inputmode="numeric"
                     [name]="'desconto-' + i"
                     [attr.name]="'desconto-' + i"
                     [ngModel]="linha.desconto"
@@ -257,8 +258,8 @@
                 >Valor recebido (R$)
                 <input
                   name="valor"
-                  inputmode="decimal"
-                  [(ngModel)]="valor"
+                  inputmode="numeric"
+                  appFormato="moeda" [(ngModel)]="valor"
                   class="min-h-11 rounded-lg border border-slate-400 px-2 focus-visible:outline-2"
                 />
               </label>
@@ -423,8 +424,8 @@
                     >Valor recebido (R$)
                     <input
                       name="valorPosterior"
-                      [(ngModel)]="valor"
-                      inputmode="decimal"
+                      appFormato="moeda" [(ngModel)]="valor"
+                      inputmode="numeric"
                       required
                       class="min-h-11 w-full rounded-lg border border-slate-400 px-2 focus-visible:outline-2"
                     />

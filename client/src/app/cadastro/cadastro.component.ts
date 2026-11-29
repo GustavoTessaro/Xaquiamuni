@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../shared/formato-input.directive';
 import { ConsultaCepComponent } from '../shared/consulta-cep.component';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import {
@@ -48,7 +49,7 @@ type RegistrationControls = {
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, RouterLink, ConsultaCepComponent],
+  imports: [FormatoInputDirective, ReactiveFormsModule, RouterLink, ConsultaCepComponent],
   selector: 'app-cadastro',
   styleUrl: './cadastro.component.css',
   templateUrl: './cadastro.component.html',
@@ -279,25 +280,6 @@ export class CadastroComponent {
     });
   }
 
-  protected maskPhone(event: Event): void {
-    this.updateMaskedValue(event, digits => {
-      let value = digits.slice(0, 13);
-      const international = value.startsWith('55') && value.length > 11;
-      if (international) {
-        value = value.slice(2);
-      }
-      if (value.length <= 2) {
-        return international ? `+55 (${value}` : value;
-      }
-      const areaCode = value.slice(0, 2);
-      const number = value.slice(2);
-      const formattedNumber = number.length > 4
-        ? `${number.slice(0, number.length > 8 ? number.length - 4 : 4)}-${number.slice(number.length > 8 ? -4 : 4)}`
-        : number;
-      return `${international ? '+55 ' : ''}(${areaCode}) ${formattedNumber}`.trimEnd();
-    });
-  }
-
   protected maskCep(event: Event): void {
     this.updateMaskedValue(event, digits => {
       const value = digits.slice(0, 8);
@@ -324,9 +306,7 @@ export class CadastroComponent {
 
     const control = isCep
       ? this.form.controls.enderecoInicial.controls.cep
-      : input.name === 'cpf'
-        ? this.form.controls.cpf
-        : this.form.controls.telefone;
+      : this.form.controls.cpf;
     control.setValue(value);
   }
 }

@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../../shared/formato-input.directive';
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -64,7 +65,7 @@ const maximo = 999_999_999_999_999_999n;
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AdminWorkspaceComponent, FormsModule, DatePipe, RouterLink],
+  imports: [FormatoInputDirective, AdminWorkspaceComponent, FormsModule, DatePipe, RouterLink],
   templateUrl: './admin-compras-materias-primas.component.html',
 })
 export class AdminComprasMateriasPrimasComponent {

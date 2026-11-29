@@ -139,7 +139,7 @@ describe('AdminEntradaInsumoComponent', () => {
       quantidadeOriginal: '3',
       unidadeOriginal: null,
       formaCompraId: 'forma-1',
-      custoTotal: '0',
+      custoTotal: '0.00',
     });
   });
 

@@ -351,11 +351,10 @@
               <label class="min-w-0 text-sm font-medium"
                 >Valor total da linha (R$)
                 <input
-                  inputmode="decimal"
-                  maxlength="19"
+                  inputmode="numeric"
                   [name]="'valor-' + n"
                   [attr.name]="'valor-' + n"
-                  [(ngModel)]="linha.valor"
+                  appFormato="moeda" [(ngModel)]="linha.valor"
                   placeholder="Não informado"
                   class="mt-1 min-h-11 w-full rounded-lg border border-slate-400 px-2 focus-visible:outline-2 focus-visible:outline-emerald-800"
                 />

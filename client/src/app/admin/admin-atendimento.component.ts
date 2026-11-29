@@ -1,3 +1,4 @@
+import { FormatoInputDirective } from '../shared/formato-input.directive';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -19,7 +20,7 @@ export function tarifaEmCentavos(valor: string): string | null {
 
 @Component({
   selector: 'app-admin-atendimento',
-  imports: [AdminWorkspaceComponent, FormsModule, RouterLink],
+  imports: [FormatoInputDirective, AdminWorkspaceComponent, FormsModule, RouterLink],
   templateUrl: './admin-atendimento.component.html',
   styleUrl: './admin-atendimento.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

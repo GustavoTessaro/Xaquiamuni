@@ -1,3 +1,4 @@
+import { formatarTelefone } from '../shared/formato-input.directive';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -38,6 +39,57 @@ export class AdminContatoComponent {
       linkWhatsApp((dados.whatsApp ?? '').replace(/[ ().-]/g, '')) ? dados.whatsApp : null;
   });
 
+  protected readonly modoInternacional = signal<boolean | null>(null);
+  protected readonly internacional = computed(() => this.modoInternacional()
+    ?? (!!this.rascunho()?.whatsApp && !this.rascunho()?.whatsApp?.startsWith('+55')));
+  protected readonly numeroBrasil = computed(() => {
+    const numero = this.rascunho()?.whatsApp;
+    return numero?.startsWith('+55') ? numero : '';
+  });
+  protected readonly formatarTelefone = formatarTelefone;
+
+  protected editarWhatsApp(texto: string, parte: 'ddd' | 'local' | 'internacional'): void {
+    const atual = this.rascunho()?.whatsApp ?? '';
+    const digitos = texto.replace(/[^0-9]/g, '');
+    let numero: string | null;
+    if (parte === 'internacional' || texto.trim().startsWith('+')) {
+      numero = texto.trim() || null;
+      if (numero?.startsWith('+55')) this.modoInternacional.set(false);
+      else if (numero) this.modoInternacional.set(true);
+    } else {
+      const ddd = parte === 'ddd' ? digitos : this.numeroBrasil().slice(3, 5).trim();
+      const local = parte === 'local' ? digitos : this.numeroBrasil().slice(5);
+      numero = ddd || local ? '+55' + ddd.padEnd(2, ' ') + local : null;
+    }
+    const normalizado = numero && /^\+[1-9][0-9 ().-]*$/.test(numero)
+      ? '+' + numero.replace(/[^0-9]/g, '') : numero;
+    const completo = numero?.includes(' ') && parte !== 'internacional' && !texto.trim().startsWith('+')
+      ? numero : normalizado;
+    if (completo === (atual || null)) return;
+    const salvo = this.salvo();
+    if (completo === salvo?.whatsApp) {
+      this.alterar({ whatsApp: completo, whatsAppConfirmado: salvo.whatsAppConfirmado,
+        whatsAppHabilitado: salvo.whatsAppHabilitado });
+    } else {
+      this.alterar({ whatsApp: completo, whatsAppConfirmado: false, whatsAppHabilitado: false });
+    }
+  }
+
+  protected formatarLocal(numero: string): string {
+    const corte = numero.length > 8 ? 5 : 4;
+    return numero.length > corte ? numero.slice(0, corte) + '-' + numero.slice(corte) : numero;
+  }
+
+  protected colarWhatsApp(evento: ClipboardEvent): void {
+    const texto = evento.clipboardData?.getData('text')?.trim() ?? '';
+    const digitos = texto.replace(/[^0-9]/g, '');
+    if (texto.startsWith('+') || digitos.length >= 10) {
+      evento.preventDefault();
+      const completo = texto.startsWith('+') ? texto : digitos.length <= 11 ? '+55' + digitos : '+' + digitos;
+      this.editarWhatsApp(completo, 'internacional');
+    }
+  }
+
   constructor() { void this.recarregar(); }
 
   protected alterar(patch: Partial<ContatoLojaAdmin>): void {
@@ -53,6 +105,7 @@ export class AdminContatoComponent {
     this.erro.set('');
     try {
       const atual = await firstValueFrom(this.api.contatoAdmin());
+      this.modoInternacional.set(null);
       this.salvo.set(atual);
       this.rascunho.set(atual);
       this.conflito.set(false);
@@ -77,6 +130,10 @@ export class AdminContatoComponent {
       }
       corpo = { endereco, habilitado: dados.emailComercialHabilitado, revisao };
     } else {
+      if (dados.whatsApp?.startsWith('+55') && !/^\+55[1-9]{2}\d{8,9}$/.test(dados.whatsApp)) {
+        this.erroWhatsApp.set('Confira o DDD e o telefone completo.');
+        return;
+      }
       if (dados.whatsAppHabilitado && (!dados.whatsAppConfirmado || !dados.whatsApp?.trim())) {
         this.erroWhatsApp.set('Confira e confirme o número antes de publicá-lo.');
         return;

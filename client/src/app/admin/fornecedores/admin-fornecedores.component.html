@@ -68,10 +68,10 @@
             <label for="supplier-phone" class="block text-sm font-semibold"
               >Telefone ou WhatsApp</label
             >
-            <input
+            <input inputmode="tel"
               id="supplier-phone"
               type="tel"
-              formControlName="telefone"
+              appFormato="telefone" formControlName="telefone"
               maxlength="30"
               [attr.aria-invalid]="
                 form.controls.telefone.touched && form.controls.telefone.invalid ? 'true' : null
