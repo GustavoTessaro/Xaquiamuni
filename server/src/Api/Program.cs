@@ -11,15 +11,24 @@ using Xaquiamuni.Infraestrutura;
 
 var builder = WebApplication.CreateBuilder(args);
 
+ProductionWebSecurity? webSecurity = null;
 if (builder.Environment.IsProduction())
+{
     ProductionConfiguration.Validate(builder.Configuration);
+    webSecurity = ProductionWebSecurity.Read(builder.Configuration);
+}
 
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddProblemDetails();
-builder.Services.AddDataProtection();
+var dataProtection = builder.Services.AddDataProtection();
+if (webSecurity is not null)
+{
+    webSecurity.ConfigureKeyRing(dataProtection);
+    builder.Services.Configure<ForwardedHeadersOptions>(webSecurity.ConfigureForwarding);
+}
 builder.Services.AddInfrastructureServices(builder.Configuration);
 builder.Services.AddProductImageCleanupWorker();
 builder.Services.AddXaquiamuniAuthentication();
@@ -35,68 +44,24 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+if (webSecurity is not null)
+    app.UseForwardedHeaders();
+
 app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {
-    var isAuthenticationWrite =
-        HttpMethods.IsPost(context.Request.Method)
-        && (string.Equals(
-                context.Request.Path.Value,
-                AuthEndpoints.RegisterEndpoint,
-                StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                context.Request.Path.Value,
-                AuthEndpoints.LoginEndpoint,
-                StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                context.Request.Path.Value,
-                AuthEndpoints.ConfirmEmailEndpoint,
-                StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                context.Request.Path.Value,
-                AuthEndpoints.ResendConfirmationEmailEndpoint,
-                StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                context.Request.Path.Value,
-                AuthEndpoints.ForgotPasswordEndpoint,
-                StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                context.Request.Path.Value,
-                AuthEndpoints.ResetPasswordEndpoint,
-                StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                context.Request.Path.Value,
-                AuthEndpoints.LogoutEndpoint,
-                StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                context.Request.Path.Value,
-                AdminAuthEndpoints.LoginEndpoint,
-                StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                context.Request.Path.Value,
-                AdminAuthEndpoints.LogoutEndpoint,
-                StringComparison.OrdinalIgnoreCase));
-    var isCurrentClientRequest =
-        HttpMethods.IsGet(context.Request.Method)
-        && string.Equals(
-            context.Request.Path.Value,
-            AuthEndpoints.MeEndpoint,
-            StringComparison.OrdinalIgnoreCase)
-        || HttpMethods.IsGet(context.Request.Method)
-            && string.Equals(
-                context.Request.Path.Value,
-                AdminAuthEndpoints.MeEndpoint,
-                StringComparison.OrdinalIgnoreCase);
+    var path = context.Request.Path;
+    var privateApi = path.StartsWithSegments("/api")
+        && !path.StartsWithSegments("/api/catalogo")
+        && !path.StartsWithSegments("/api/loja")
+        && !path.StartsWithSegments("/api/cep");
 
-    if (isAuthenticationWrite || isCurrentClientRequest
-        || context.Request.Path == AuthEndpoints.RequestPasswordChangeEndpoint
-        || context.Request.Path.StartsWithSegments(PedidosClienteEndpoints.BasePath)
-        || context.Request.Path.StartsWithSegments(AdminPedidosEndpoints.BasePath)
-        || context.Request.Path.StartsWithSegments(PagamentoPixManualEndpoints.AdminPath))
+    context.Response.OnStarting(() =>
     {
-        context.Response.Headers.CacheControl = "no-store";
-    }
-
+        if (privateApi || context.Response.Headers.ContainsKey("Set-Cookie"))
+            context.Response.Headers.CacheControl = "private, no-store";
+        return Task.CompletedTask;
+    });
     await next(context);
 });
 

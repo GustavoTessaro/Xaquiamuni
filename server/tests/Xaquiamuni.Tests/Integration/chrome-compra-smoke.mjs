@@ -386,6 +386,66 @@ try {
   assert.equal(await c.ev('fetch("/api/admin/pedidos").then(r => r.status)'), 403);
   assert.equal(await a.ev('fetch("/api/pedidos").then(r => r.status)'), 403);
 
+  if (dados.proxy) {
+    const respostaPrivada = browser => browser.ev(
+      "fetch('/api/auth/me').then(async r => [r.status, r.headers.get('Cache-Control')?.split(',').map(x => x.trim()).sort().join(', '), r.ok ? (await r.json()).userId : null])");
+    const outro = await abrir('/login');
+    assert.deepEqual(await respostaPrivada(c), [200, 'no-store, private', cliente.Id]);
+    assert.deepEqual(await respostaPrivada(outro), [401, 'no-store, private', null]);
+    await login(outro, dados.outroCliente, '/api/auth');
+    assert.deepEqual(await respostaPrivada(outro), [200, 'no-store, private', dados.outroCliente.Id]);
+    assert.deepEqual(await respostaPrivada(c), [200, 'no-store, private', cliente.Id]);
+    assert.deepEqual(await respostaPrivada(a), [403, 'no-store, private', null]);
+    const cookies = await call('Network.getCookies', { urls: [origin] }, c.sessionId);
+    assert.equal(cookies.cookies.find(cookie => cookie.name === '__Host-Xaquiamuni.Auth')?.domain, 'localhost');
+    const csrfAlheio = await c.ev("fetch('/api/auth/csrf').then(r => r.json()).then(r => r.requestToken)");
+    assert.equal(await a.ev("fetch('/api/auth/csrf').then(() => fetch('/api/admin/auth/logout', { method: 'POST', headers: { 'X-XSRF-TOKEN': "
+      + JSON.stringify(csrfAlheio) + " }})).then(r => r.status)"), 400);
+    assert.equal(await a.ev("fetch('/api/admin/auth/me').then(r => r.status)"), 200);
+    assert.equal(await c.ev("fetch('/api/rota-inexistente?teste=1').then(r => r.status)"), 404);
+    const imagem = await a.ev(`(async () => {
+      const { requestToken } = await fetch('/api/auth/csrf').then(r => r.json());
+      const headers = { 'X-XSRF-TOKEN': requestToken };
+      const cadastrar = (path, body) => fetch(path, {
+        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const categoria = await cadastrar('/api/admin/categorias', { nome: 'Categoria do proxy', ordemExibicao: 0 });
+      if (categoria.status !== 201) return ['categoria', categoria.status];
+      const produto = await cadastrar('/api/admin/produtos', {
+        nome: 'Produto do proxy', categoriaId: (await categoria.json()).id, simples: true,
+        variantePadrao: { identificacao: null, unidadeVenda: 'UN', precoVenda: 19 },
+      });
+      if (produto.status !== 201) return ['produto', produto.status];
+      const rota = '/api/admin/produtos/' + (await produto.json()).id + '/imagens';
+      const enviar = blob => {
+        const form = new FormData();
+        form.append('arquivo', blob, 'proxy.png');
+        return fetch(rota, { method: 'POST', headers, body: form });
+      };
+      const grande = await enviar(new Blob([new Uint8Array(5 * 1024 * 1024 + 1)], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1310;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const pixels = ctx.createImageData(canvas.width, canvas.height);
+      for (let i = 0; i < pixels.data.length; i += 65536)
+        crypto.getRandomValues(pixels.data.subarray(i, i + 65536));
+      for (let i = 3; i < pixels.data.length; i += 4) pixels.data[i] = 255;
+      ctx.putImageData(pixels, 0, 0);
+      const fotoProximaDoLimite = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (fotoProximaDoLimite.size < 4.5 * 1024 * 1024 || fotoProximaDoLimite.size > 5 * 1024 * 1024)
+        return ['tamanho da fixture', fotoProximaDoLimite.size];
+      const salva = await enviar(fotoProximaDoLimite);
+      if (salva.status !== 201) return ['upload', salva.status, grande.status];
+      const foto = await salva.json();
+      const download = await fetch(rota + '/' + foto.id + '/conteudo');
+      return [grande.status, salva.status, download.status, download.headers.get('Content-Type'),
+        download.headers.get('Cache-Control')?.split(',').map(value => value.trim()).sort()];
+    })()`);
+    assert.deepEqual(imagem, [413, 201, 200, 'image/webp', ['no-store', 'private']]);
+    await c.ir('/minha-conta');
+    await waitFor(() => c.ev("location.pathname === '/minha-conta' && !!document.querySelector('main h1')"), 'Rota SPA no proxy');
+  }
+
   if (dados.exclusaoCategorias) {
     await call('Page.enable', {}, a.sessionId);
     await a.ir('/admin/categorias');

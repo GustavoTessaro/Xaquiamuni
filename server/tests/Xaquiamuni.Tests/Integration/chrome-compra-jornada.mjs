@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function validarJornada({ abrir, waitFor, checkpoint, call, cliente, admin, outroCliente, seed, pixManual, pixCnpj, origin, demonstracao }) {
+export async function validarJornada({ abrir, waitFor, checkpoint, call, cliente, admin, outroCliente, seed, pixManual, pixCnpj, origin, demonstracao, proxy }) {
   const c = await abrir(pixCnpj ? '/login' : '/cadastro');
   const a = await abrir('/admin/login');
   let etapa = 'cadastro';
@@ -39,13 +39,22 @@ export async function validarJornada({ abrir, waitFor, checkpoint, call, cliente
         css.outlineStyle !== 'none' && parseFloat(css.outlineWidth) > 0;
     })()`, 'Foco visível no comprovante');
   }
-  async function escolher(nome, cor) {
+  async function escolher(nome, cor, proximoDoLimite = false) {
     await pronto(c, `!!document.querySelector('${painel} input[type=file]')`, 'Campo de comprovante');
     return c.ev(`(async () => {
       const canvas = document.createElement('canvas');
-      canvas.width = 2; canvas.height = 2;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = ${JSON.stringify(cor)}; ctx.fillRect(0, 0, 2, 2);
+      const lado = ${proximoDoLimite ? 1310 : 2};
+      canvas.width = lado; canvas.height = lado;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (${proximoDoLimite}) {
+        const pixels = ctx.createImageData(lado, lado);
+        for (let i = 0; i < pixels.data.length; i += 65536)
+          crypto.getRandomValues(pixels.data.subarray(i, i + 65536));
+        for (let i = 3; i < pixels.data.length; i += 4) pixels.data[i] = 255;
+        ctx.putImageData(pixels, 0, 0);
+      } else {
+        ctx.fillStyle = ${JSON.stringify(cor)}; ctx.fillRect(0, 0, 2, 2);
+      }
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
       const campo = document.querySelector('${painel} input');
       const transferencia = new DataTransfer();
@@ -448,10 +457,22 @@ export async function validarJornada({ abrir, waitFor, checkpoint, call, cliente
       const caixa = '/api/admin/financeiro/movimentacoes?origem=PedidoSite';
       const caixaAntes = (await api(a, caixa)).body;
       await largura(c, 375);
-      const primeiroArquivo = await escolher('comprovante.png', 'green');
+      if (proxy) {
+        const status = await c.ev(`(async () => {
+          const { requestToken } = await fetch('/api/auth/csrf').then(r => r.json());
+          const dados = new FormData();
+          dados.append('arquivo', new Blob([new Uint8Array(5 * 1024 * 1024 + 1)], { type: 'image/png' }), 'grande.png');
+          return (await fetch(${JSON.stringify(anexo)}, { method: 'POST', body: dados,
+            headers: { 'X-XSRF-TOKEN': requestToken, 'Idempotency-Key': crypto.randomUUID() },
+          })).status;
+        })()`);
+        assert.equal(status, 413);
+      }
+      const primeiroArquivo = await escolher('comprovante.png', 'green', !!proxy);
+      if (proxy) assert.ok(primeiroArquivo.tamanho >= 4.5 * 1024 * 1024 && primeiroArquivo.tamanho <= 5 * 1024 * 1024);
       await conferirFoco(c, painel + ' input[type=file]');
       await tem(c, 'comprovante.png');
-      await tem(c, String(primeiroArquivo.tamanho));
+      if (!proxy) await tem(c, String(primeiroArquivo.tamanho));
       await clicar(c, 'Enviar comprovante', painel + ' button');
       await tem(c, 'Comprovante enviado — aguardando conferência');
       const primeiro = (await api(c, anexo)).body;
@@ -459,6 +480,13 @@ export async function validarJornada({ abrir, waitFor, checkpoint, call, cliente
       await verHistorico(id, 'Aguardando pagamento');
       await tem(c, 'Baixar comprovante');
       assert.equal(await baixar(c), primeiroArquivo.hash);
+      if (proxy) {
+        const cabecalhos = await c.ev(`fetch(${JSON.stringify(anexo + '/conteudo')})
+          .then(r => [r.status, r.headers.get('Content-Type'), r.headers.get('Content-Disposition'), r.headers.get('Cache-Control')])`);
+        assert.deepEqual(cabecalhos.slice(0, 2), [200, 'image/png']);
+        assert.match(cabecalhos[2], /attachment.*comprovante-pix\.png/);
+        assert.deepEqual(cabecalhos[3]?.split(',').map(value => value.trim()).sort(), ['no-store', 'private']);
+      }
       await largura(a, 375);
       await a.ir('/admin/pedidos/' + id);
       await tem(a, 'Comprovante PIX recebido');

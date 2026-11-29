@@ -49,6 +49,7 @@ internal sealed class HostE2ECompra : IAsyncDisposable
         var req = new CertificateRequest("CN=Xaquiamuni E2E", chave, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var nomes = new SubjectAlternativeNameBuilder();
         nomes.AddIpAddress(IPAddress.Loopback);
+        nomes.AddDnsName("localhost");
         req.CertificateExtensions.Add(nomes.Build());
         req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, critical: false));
@@ -140,6 +141,7 @@ internal sealed class HostE2ECompra : IAsyncDisposable
     }
 
     public string PinSpki { get; }
+    internal X509Certificate2 Certificate => _certificado;
     public IServiceProvider Services => _factory.Services;
     public string Origin => Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
 

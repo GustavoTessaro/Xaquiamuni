@@ -70,6 +70,14 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
 
     [ChromeCompraFact]
     [Trait("Category", "SqlServerIntegration")]
+    public Task ChromeProxyPreservaSessoesECache() => ExecutarChromeAsync(jornada: false, proxy: true);
+
+    [ChromeCompraFact]
+    [Trait("Category", "SqlServerIntegration")]
+    public Task ChromeProxyPreservaCompraEComprovantes() => ExecutarChromeAsync(jornada: true, pixManual: true, proxy: true);
+
+    [ChromeCompraFact]
+    [Trait("Category", "SqlServerIntegration")]
     public Task DemonstracaoIniciaAFrioComCatalogoEEncerra() => ExecutarDemonstracaoAsync(cnpj: false);
 
     [ChromeCompraFact]
@@ -191,7 +199,7 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
     public Task ChromeCorreiosManualConverteERegistraPostagem() => ExecutarChromeAsync(jornada: false, postal: true);
 
     private async Task ExecutarChromeAsync(bool jornada, bool pixManual = false, bool auditoriaAdmin = false,
-        bool financeiro = false, bool agenda = false, bool modoAdmin = false, bool postal = false)
+        bool financeiro = false, bool agenda = false, bool modoAdmin = false, bool postal = false, bool proxy = false)
     {
         var validarConta = modoAdmin && Environment.GetEnvironmentVariable("XAQUIAMUNI_CHROME_CONTA") == "1";
         var repo = EncontrarRepositorio();
@@ -232,7 +240,7 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
                         ? new ContaE2E(Guid.Empty, $"e2e-{Guid.NewGuid():N}@example.test", $"E2e!{Guid.NewGuid():N}a1")
                         : await host.CriarContaAsync(XaquiamuniRoles.Cliente);
                     var fluxo = relogio is null ? null : new JornadaCompraE2E(host, relogio, admin.Id, cliente.Email);
-                    var outroCliente = jornada || validarConta || postal ? await host.CriarContaAsync(XaquiamuniRoles.Cliente) : null;
+                    var outroCliente = jornada || validarConta || postal || proxy ? await host.CriarContaAsync(XaquiamuniRoles.Cliente) : null;
                     var seed = fluxo is null ? null : await fluxo.SemearAsync();
                     Guid? varianteAuditoria = null;
                     Guid? insumoFinanceiro = null;
@@ -257,9 +265,10 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
                         verificacao.InsumosEstoque.Add(insumo);
                         await verificacao.SaveChangesAsync();
                     }
+                    await using var edge = proxy ? await ReverseProxyE2E.StartAsync(host) : null;
                     await RodarChromeAsync(script, new
                     {
-                        origin = endereco.GetLeftPart(UriPartial.Authority), pinSpki = host.PinSpki,
+                        origin = edge?.Origin ?? endereco.GetLeftPart(UriPartial.Authority), pinSpki = host.PinSpki, proxy,
                         chromePath = chrome, profile = Path.Combine(temporario, "chrome"), cliente, admin,
                         outroCliente, seed, pixManual, varianteAuditoria, insumoFinanceiro, produtoFinanceiro,
                         varianteFinanceiro, financeiro, agenda, modoAdmin, postal,

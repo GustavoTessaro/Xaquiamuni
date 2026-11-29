@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -107,6 +109,8 @@ public sealed class ProductionConfigurationTests
     [InlineData("ExpiracaoPedidosWorker:CycleInterval", "00:00:01", "ExpiracaoPedidosWorker:CycleInterval")]
     [InlineData("ExpiracaoPedidosWorker:MaxPagesPerCycle", "0", "ExpiracaoPedidosWorker:MaxPagesPerCycle")]
     [InlineData("Estoque:Calendario:TimeZoneId", Marker, "Estoque:Calendario:TimeZoneId")]
+    [InlineData("AllowedHosts", "*", "AllowedHosts")]
+    [InlineData("DataProtection:KeyVaultKeyUri", "https://vault.vault.azure.net/keys/key?sig=F1412_SECRET_MARKER", "DataProtection:KeyVaultKeyUri")]
     public async Task ApiProcessFailsBeforeListening(string key, string value, string diagnostic)
     {
         var settings = ValidSettings();
@@ -191,11 +195,26 @@ public sealed class ProductionConfigurationTests
                 Assert.Equal(3, workers.Length);
                 foreach (var worker in workers)
                     services.Remove(worker);
+                services.AddDataProtection().UseEphemeralDataProtectionProvider();
+                services.PostConfigure<KeyManagementOptions>(options =>
+                {
+                    options.XmlRepository = new TestKeyRepository();
+                    options.XmlEncryptor = null;
+                });
             });
         });
-        using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://api.example.invalid") });
         using var health = await client.GetAsync("/health");
         Assert.True(health.IsSuccessStatusCode);
+        using var invalidHost = await client.GetAsync("https://unexpected.example.invalid/health");
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalidHost.StatusCode);
+    }
+
+    private sealed class TestKeyRepository : Microsoft.AspNetCore.DataProtection.Repositories.IXmlRepository
+    {
+        private readonly List<System.Xml.Linq.XElement> elements = [];
+        public IReadOnlyCollection<System.Xml.Linq.XElement> GetAllElements() => elements.ToArray();
+        public void StoreElement(System.Xml.Linq.XElement element, string friendlyName) => elements.Add(element);
     }
 
     private static IConfiguration Configuration(Dictionary<string, string?> values) =>
@@ -214,5 +233,10 @@ public sealed class ProductionConfigurationTests
         ["ResendEmail:FromEmail"] = "sender@example.invalid",
         ["EmailOutboxWorker:Enabled"] = "true",
         ["ExpiracaoPedidosWorker:Enabled"] = "true",
+        ["AllowedHosts"] = "api.example.invalid",
+        ["ReverseProxy:KnownProxies:0"] = "192.0.2.10",
+        ["DataProtection:ApplicationName"] = "xaquiamuni-tests",
+        ["DataProtection:KeyRingBlobUri"] = "https://sample.blob.core.windows.net/keyring/keys.xml",
+        ["DataProtection:KeyVaultKeyUri"] = "https://sample.vault.azure.net/keys/xaquiamuni",
     };
 }
