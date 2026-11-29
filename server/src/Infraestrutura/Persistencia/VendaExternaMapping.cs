@@ -48,6 +48,15 @@ internal static class VendaExternaMapping
             b.HasIndex(x => new { x.ItemId, x.LoteId }).IsUnique();
             b.HasIndex(x => x.MovimentoCancelamentoId).IsUnique().HasFilter("[MovimentoCancelamentoId] IS NOT NULL");
         });
+        model.Entity<RevisaoVendaExterna>(r =>
+        {
+            r.ToTable("RevisoesVendaExterna", t => t.HasCheckConstraint("CK_RevisoesVendaExterna_Numero", "[Numero] > 0"));
+            r.HasKey(x => x.Id);
+            r.HasIndex(x => new { x.VendaId, x.Numero }).IsUnique();
+            r.Property(x => x.Tipo).HasMaxLength(24);
+            r.Property(x => x.Motivo).HasMaxLength(500);
+            r.HasOne<VendaExterna>().WithMany().HasForeignKey(x => x.VendaId).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<OperacaoVendaExterna>(o =>
         {
             o.ToTable("OperacoesVendaExterna");

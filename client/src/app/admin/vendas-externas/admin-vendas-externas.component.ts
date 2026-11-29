@@ -1,5 +1,6 @@
 import { FormatoInputDirective } from '../../shared/formato-input.directive';
 import { HttpErrorResponse } from '@angular/common/http';
+import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -13,10 +14,12 @@ import {
   canaisVenda,
   meiosVenda,
   CanalVenda,
+  CorrigirVendaInput,
   DetalheVenda,
   MeioVenda,
   RecebimentoInput,
   ResumoVenda,
+  RevisaoVenda,
   TentativaVenda,
   VendasExternasService,
 } from '../../core/vendas-externas.service';
@@ -48,7 +51,7 @@ const hoje = () => {
 const centavos = (valor: string) => decimalEscalado(valor, 2, 17);
 
 @Component({
-  imports: [FormatoInputDirective, FormsModule, RouterLink, AdminWorkspaceComponent],
+  imports: [DatePipe, FormatoInputDirective, FormsModule, RouterLink, AdminWorkspaceComponent],
   templateUrl: './admin-vendas-externas.component.html',
 })
 export class AdminVendasExternasComponent {
@@ -121,6 +124,14 @@ export class AdminVendasExternasComponent {
   protected acao: 'receber' | 'cancelar' | null = null;
   protected confirmado = false;
   protected motivo = '';
+  protected edicao: (Omit<CorrigirVendaInput, 'itens'> & {
+    versao: string;
+    itens: { id: string; nome: string; quantidade: number; preco: string; desconto: string }[];
+  }) | null = null;
+  protected readonly revisoes = signal<RevisaoVenda[] | null>(null);
+  protected historicoPagina = 1;
+  protected historicoTemMais = false;
+  protected conflitoEdicao = false;
 
   constructor() {
     this.auth
@@ -143,7 +154,7 @@ export class AdminVendasExternasComponent {
                 typeof dados.chave !== 'string' ||
                 !uuid.test(dados.chave) ||
                 !dados.corpo ||
-                !['criar', 'receber', 'cancelar'].includes(dados.tipo) ||
+                !['criar', 'receber', 'cancelar', 'editar'].includes(dados.tipo) ||
                 (dados.tipo !== 'criar' && (!uuid.test(dados.id) || !uuid.test(dados.versao)))
               )
                 throw new Error('Tentativa inválida');
@@ -156,6 +167,8 @@ export class AdminVendasExternasComponent {
           else
             this.rota.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe((params) => {
               const id = params.get('id');
+              this.edicao = null;
+              this.revisoes.set(null);
               this.detalhe.set(null);
               if (id) this.abrir(id);
               else this.carregar();
@@ -323,11 +336,104 @@ export class AdminVendasExternasComponent {
   }
 
   protected abrirAcao(tipo: 'receber' | 'cancelar'): void {
+    this.edicao = null;
     this.acao = tipo;
     this.confirmado = false;
     this.valor = this.motivo = '';
     this.meio = 'Pix';
     this.dataRecebimento = hoje();
+  }
+
+  protected editar(venda: DetalheVenda): void {
+    this.acao = null;
+    this.confirmado = false;
+    this.conflitoEdicao = false;
+    this.edicao = {
+      versao: venda.resumo.versao, dataVenda: venda.resumo.dataVenda, canal: venda.resumo.canal,
+      descricaoCanal: venda.descricaoCanal, comprador: venda.comprador, vencimento: venda.vencimento,
+      motivo: '', itens: venda.itens.map(i => ({
+        id: i.id, nome: i.nomeProduto + ' · ' + i.nomeVariante, quantidade: i.quantidade,
+        preco: decimalTexto(BigInt(i.precoUnitarioCentavos), 2).replace('.', ','),
+        desconto: decimalTexto(BigInt(i.descontoCentavos), 2).replace('.', ','),
+      })),
+    };
+  }
+
+  protected resumirEdicao() {
+    let total = 0n;
+    const itens: CorrigirVendaInput['itens'] = [];
+    for (const item of this.edicao?.itens ?? []) {
+      const preco = centavos(item.preco), desconto = centavos(item.desconto);
+      if (preco === null || desconto === null) return null;
+      const bruto = preco * BigInt(item.quantidade);
+      if (bruto > limite || desconto > bruto) return null;
+      total += bruto - desconto;
+      itens.push({ id: item.id, precoUnitarioCentavos: preco.toString(), descontoCentavos: desconto.toString() });
+    }
+    return total > limite ? null : { total, itens };
+  }
+
+  protected salvarEdicao(venda: DetalheVenda): void {
+    const edicao = this.edicao;
+    const resumo = this.resumirEdicao();
+    if (!edicao || !resumo || !this.confirmado || this.conflitoEdicao) return;
+    if (resumo.total <= 0n || resumo.total < BigInt(venda.resumo.recebidoCentavos)) {
+      this.erro.set('O total deve ser positivo e não pode ficar abaixo do valor já recebido.');
+      return;
+    }
+    const corpo: CorrigirVendaInput = {
+      dataVenda: edicao.dataVenda, canal: edicao.canal,
+      descricaoCanal: edicao.canal === 'Outro' ? edicao.descricaoCanal : null,
+      comprador: edicao.comprador, vencimento: edicao.vencimento || null,
+      motivo: edicao.motivo.trim(), itens: resumo.itens,
+    };
+    this.preparar({ tipo: 'editar', id: venda.resumo.id, versao: edicao.versao, corpo });
+  }
+
+  protected saldoCorrigido(total: bigint, venda: DetalheVenda): string {
+    const recebido = BigInt(venda.resumo.recebidoCentavos);
+    return total <= 0n || total < recebido ? '—' : this.brl(total - recebido);
+  }
+
+  protected recarregarEdicao(venda: DetalheVenda): void {
+    this.executar(this.api.detalhe(venda.resumo.id), atual => {
+      this.mostrar(atual);
+      this.conflitoEdicao = false;
+      this.confirmado = false;
+      if (this.edicao) this.edicao.versao = atual.resumo.versao;
+    });
+  }
+
+  protected carregarHistorico(id: string, pagina = 1): void {
+    this.executar(this.api.historico(id, pagina), resposta => {
+      this.revisoes.set(resposta.itens);
+      this.historicoPagina = pagina;
+      this.historicoTemMais = resposta.temMais;
+    });
+  }
+
+  protected alteracoes(revisao: RevisaoVenda): { campo: string; antes: string; depois: string }[] {
+    const a = revisao.antes, d = revisao.depois;
+    const linhas = [
+      { campo: 'Situação', antes: a.situacao, depois: d.situacao },
+      { campo: 'Data da venda', antes: this.civil(a.dataVenda), depois: this.civil(d.dataVenda) },
+      { campo: 'Canal', antes: a.canal, depois: d.canal },
+      { campo: 'Descrição', antes: a.descricaoCanal ?? '—', depois: d.descricaoCanal ?? '—' },
+      { campo: 'Comprador', antes: a.comprador ?? '—', depois: d.comprador ?? '—' },
+      { campo: 'Vencimento', antes: a.vencimento ? this.civil(a.vencimento) : '—', depois: d.vencimento ? this.civil(d.vencimento) : '—' },
+      { campo: 'Total', antes: this.brl(a.totalCentavos), depois: this.brl(d.totalCentavos) },
+      { campo: 'Saldo a receber', antes: this.brl(a.saldoCentavos), depois: this.brl(d.saldoCentavos) },
+    ];
+    for (const item of a.itens) {
+      const atual = d.itens.find(i => i.id === item.id);
+      if (!atual) continue;
+      const nome = item.nomeProduto + ' · ' + item.nomeVariante;
+      linhas.push(
+        { campo: nome + ' — preço unitário', antes: this.brl(item.precoUnitarioCentavos), depois: this.brl(atual.precoUnitarioCentavos) },
+        { campo: nome + ' — desconto', antes: this.brl(item.descontoCentavos), depois: this.brl(atual.descontoCentavos) },
+      );
+    }
+    return linhas.filter(l => l.antes !== l.depois);
   }
 
   protected confirmarAcao(): void {
@@ -401,7 +507,7 @@ export class AdminVendasExternasComponent {
                 this.reenviavel.set(true);
               } else {
                 this.erro.set(
-                  'A venda mudou. Confira o hist?rico antes de descartar a tentativa. O reenvio foi bloqueado.',
+                  'A venda mudou. Confira o histórico antes de descartar a tentativa. O reenvio foi bloqueado.',
                 );
               }
             }),
@@ -435,6 +541,12 @@ export class AdminVendasExternasComponent {
       ),
       (venda) => this.concluir(venda),
       (erro) => {
+        if (!confirmada && !reenvio && tentativa.tipo === 'editar' &&
+          erro instanceof HttpErrorResponse && erro.error?.codigo === 'versao_desatualizada') {
+          this.limparTentativa();
+          this.conflitoEdicao = true;
+          this.confirmado = false;
+        }
         if (
           !confirmada &&
           !reenvio &&
@@ -449,8 +561,10 @@ export class AdminVendasExternasComponent {
 
   private concluir(venda: DetalheVenda): void {
     this.limparTentativa();
+    this.edicao = null;
+    this.revisoes.set(null);
     this.mostrar(venda);
-    this.sucesso.set('Operação confirmada. O histórico foi atualizado.');
+    this.sucesso.set('Operação confirmada.');
   }
 
   private limparTentativa(): boolean {
@@ -467,6 +581,10 @@ export class AdminVendasExternasComponent {
   }
 
   private mostrar(venda: DetalheVenda): void {
+    if (this.detalhe()?.resumo.id !== venda.resumo.id) {
+      this.edicao = null;
+      this.revisoes.set(null);
+    }
     this.nova.set(false);
     this.detalhe.set(venda);
     this.acao = null;

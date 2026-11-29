@@ -328,6 +328,7 @@
             <p>Motivo do cancelamento: {{ venda.motivoCancelamento }}</p>
           }
           <p class="font-semibold">{{ venda.resumo.situacaoPagamento }}</p>
+          @if (venda.temCorrecoes) { <p>Venda com correções registradas</p> }
         </div>
         <dl class="grid gap-2 rounded-lg bg-emerald-50 p-3 sm:grid-cols-3">
           <div>
@@ -343,6 +344,86 @@
             <dd class="font-semibold">{{ brl(venda.resumo.saldoCentavos) }}</dd>
           </div>
         </dl>
+        @if (venda.resumo.situacao === 'Registrada' && !edicao && !pendente() && !armazenamentoInvalido()) {
+          <button type="button" class="admin-button" (click)="editar(venda)" [disabled]="ocupado()">Editar venda</button>
+        }
+        @if (edicao; as rascunho) {
+          <form class="space-y-3 rounded-lg border border-slate-400 p-3" (ngSubmit)="salvarEdicao(venda)">
+            <h3 class="text-lg font-semibold">Corrigir dados da venda</h3>
+            <p>Esta correção mantém as quantidades e as baixas de estoque.</p>
+            @if (conflitoEdicao) {
+              <button type="button" class="admin-button" (click)="recarregarEdicao(venda)">Recarregar venda e revisar correção</button>
+            }
+            <fieldset class="grid gap-3 sm:grid-cols-2" [disabled]="ocupado() || !!pendente()">
+              <label class="grid gap-1">Data da venda <input class="rounded border p-2" type="date" name="editarData" [(ngModel)]="rascunho.dataVenda" required /></label>
+              <label class="grid gap-1">Canal
+                <select class="rounded border p-2" name="editarCanal" [(ngModel)]="rascunho.canal">
+                  @for (canal of canais; track canal) { <option [value]="canal">{{ canal }}</option> }
+                </select>
+              </label>
+              @if (rascunho.canal === 'Outro') {
+                <label class="grid gap-1">Descrição do canal <input class="rounded border p-2" name="editarDescricao" [(ngModel)]="rascunho.descricaoCanal" maxlength="100" required /></label>
+              }
+              <label class="grid gap-1">Comprador <input class="rounded border p-2" name="editarComprador" [(ngModel)]="rascunho.comprador" maxlength="160" /></label>
+              <label class="grid gap-1">Vencimento <input class="rounded border p-2" type="date" name="editarVencimento" [(ngModel)]="rascunho.vencimento" /></label>
+              @for (item of rascunho.itens; track item.id) {
+                <div class="grid min-w-0 gap-2 rounded border p-2 sm:col-span-2 sm:grid-cols-2">
+                  <p class="break-words sm:col-span-2">{{ item.nome }} · {{ item.quantidade }} un.</p>
+                  <label class="grid gap-1">Preço unitário <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarPreco-' + item.id" [attr.name]="'editarPreco-' + item.id" [(ngModel)]="item.preco" required /></label>
+                  <label class="grid gap-1">Desconto do item <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarDesconto-' + item.id" [attr.name]="'editarDesconto-' + item.id" [(ngModel)]="item.desconto" required /></label>
+                </div>
+              }
+              <label class="grid gap-1 sm:col-span-2">Motivo da correção
+                <input class="rounded border p-2" name="editarMotivo" list="motivos-venda" [(ngModel)]="rascunho.motivo" maxlength="500" required />
+              </label>
+              <datalist id="motivos-venda">
+                <option value="Preço informado incorretamente"></option>
+                <option value="Desconto informado incorretamente"></option>
+                <option value="Dados da venda incorretos"></option>
+              </datalist>
+              @if (resumirEdicao(); as previa) {
+                <div class="space-y-1 sm:col-span-2" aria-live="polite">
+                  <p>Original: {{ brl(venda.resumo.totalCentavos) }} · Corrigido: {{ brl(previa.total) }}</p>
+                  <p>Já recebido: {{ brl(venda.resumo.recebidoCentavos) }} · Falta receber: {{ saldoCorrigido(previa.total, venda) }}</p>
+                  @if (saldoCorrigido(previa.total, venda) === '—') {
+                    <p role="alert">O total deve ser positivo e não pode ficar abaixo do valor já recebido.</p>
+                  }
+                </div>
+              } @else { <p role="alert">Confira os preços e descontos dos itens.</p> }
+              <label class="flex gap-2 sm:col-span-2">
+                <input type="checkbox" name="confirmarEdicao" [(ngModel)]="confirmado" /> Conferi os dados e quero salvar a correção.
+              </label>
+              <div class="flex flex-wrap gap-2 sm:col-span-2">
+                <button type="submit" class="admin-button" [disabled]="!confirmado || conflitoEdicao">Salvar correção</button>
+                <button type="button" class="admin-button" (click)="edicao = null">Voltar sem salvar</button>
+              </div>
+            </fieldset>
+          </form>
+        }
+        <section class="space-y-2" aria-labelledby="historico-venda">
+          <h3 id="historico-venda" class="font-semibold">Histórico de alterações</h3>
+          <button type="button" class="admin-button" [disabled]="ocupado()" (click)="carregarHistorico(venda.resumo.id)">Consultar histórico</button>
+          @if (revisoes(); as historico) {
+            @for (revisao of historico; track revisao.id) {
+              <article class="space-y-1 rounded border p-2">
+                <h4 class="font-semibold">{{ revisao.tipo === 'Cancelamento' ? 'Cancelamento' : 'Correção comercial' }} · Revisão {{ revisao.numero }}</h4>
+                <p>{{ revisao.registradaEmUtc | date:'dd/MM/yyyy HH:mm' }} · Responsável <span class="break-all">{{ revisao.autorId }}</span></p>
+                <p class="break-words">{{ revisao.motivo }}</p>
+                <ul>
+                  @for (linha of alteracoes(revisao); track $index) {
+                    <li class="break-words"><strong>{{ linha.campo }}</strong> de {{ linha.antes }} para {{ linha.depois }}</li>
+                  }
+                </ul>
+              </article>
+            } @empty { <p>Esta venda ainda não tem revisões registradas.</p> }
+            @if (historicoPagina > 1) {
+              <button type="button" class="admin-button" [disabled]="ocupado()" (click)="carregarHistorico(venda.resumo.id, historicoPagina - 1)">Revisões mais recentes</button>
+            }
+            @if (historicoTemMais) {
+              <button type="button" class="admin-button" [disabled]="ocupado()" (click)="carregarHistorico(venda.resumo.id, historicoPagina + 1)">Revisões mais antigas</button>
+            }
+          }
+        </section>
         <section aria-labelledby="itens-venda" class="space-y-2">
           <h3 id="itens-venda" class="font-semibold">Produtos vendidos e estoque</h3>
           <ul class="grid gap-2 sm:grid-cols-2">
@@ -387,7 +468,7 @@
             }
           </ul>
         </section>
-        @if (venda.resumo.situacao === 'Registrada' && !pendente() && !armazenamentoInvalido()) {
+        @if (venda.resumo.situacao === 'Registrada' && !edicao && !pendente() && !armazenamentoInvalido()) {
           <div class="flex flex-wrap gap-3">
             @if (venda.resumo.saldoCentavos !== '0') {
               <button

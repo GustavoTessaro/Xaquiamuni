@@ -74,6 +74,39 @@ public sealed class VendaExterna
         return recebimento;
     }
 
+    public bool Corrigir(CanalVendaExterna canal, string? descricao, DateOnly data, string? comprador,
+        DateOnly? vencimento, IReadOnlyDictionary<Guid, (long Preco, long Desconto)> valores)
+    {
+        if (Situacao != SituacaoVendaExterna.Registrada)
+            throw new InvalidOperationException("A venda cancelada não pode ser corrigida.");
+        descricao = Texto(descricao, 100);
+        comprador = Texto(comprador, 160);
+        if (!Enum.IsDefined(canal) || (canal == CanalVendaExterna.Outro) != (descricao is not null)
+            || data == default || vencimento < data || _recebimentos.Any(r => r.Data < data))
+            throw new ArgumentException("Confira o canal, o vencimento e a data da venda em relação aos recebimentos.");
+        if (valores.Count != _itens.Count || _itens.Any(i => !valores.ContainsKey(i.Id)))
+            throw new ArgumentException("Informe os preços e descontos de todos os itens existentes.");
+        var total = _itens.Sum(i => ItemVendaExterna.CalcularSubtotal(i.Quantidade, valores[i.Id].Preco, valores[i.Id].Desconto));
+        if (total <= 0 || total < RecebidoCentavos)
+            throw new ArgumentException("O total deve ser positivo e não pode ficar abaixo do valor já recebido.");
+        if (total > RecebidoCentavos && comprador is null)
+            throw new ArgumentException("Informe o comprador para a venda com saldo a receber.");
+        if (Canal == canal && DescricaoCanal == descricao && DataVenda == data && Comprador == comprador
+            && Vencimento == vencimento && _itens.All(i => valores[i.Id] == (i.PrecoUnitarioCentavos, i.DescontoCentavos)))
+            return false;
+
+        Canal = canal;
+        DescricaoCanal = descricao;
+        DataVenda = data;
+        Comprador = comprador;
+        Vencimento = vencimento;
+        TotalCentavos = total;
+        foreach (var item in _itens)
+            item.CorrigirValores(valores[item.Id].Preco, valores[item.Id].Desconto);
+        Versao = Guid.NewGuid();
+        return true;
+    }
+
     public void Cancelar(string? motivo, Guid autor, DateTimeOffset agora)
     {
         if (Situacao != SituacaoVendaExterna.Registrada || _recebimentos.Count != 0)
@@ -111,8 +144,6 @@ public sealed class ItemVendaExterna
     {
         if (!variante.Ativa || quantidade <= 0 || preco < 0 || desconto < 0)
             throw new ArgumentException("Confira variante ativa, quantidade, preço e desconto.");
-        var bruto = checked(preco * quantidade);
-        if (desconto > bruto) throw new ArgumentException("O desconto excede o valor do item.");
         Id = Guid.NewGuid();
         ProdutoId = variante.ProdutoId;
         VarianteId = variante.Id;
@@ -121,7 +152,22 @@ public sealed class ItemVendaExterna
         Quantidade = quantidade;
         PrecoUnitarioCentavos = preco;
         DescontoCentavos = desconto;
-        SubtotalCentavos = bruto - desconto;
+        SubtotalCentavos = CalcularSubtotal(quantidade, preco, desconto);
+    }
+
+    internal static long CalcularSubtotal(int quantidade, long preco, long desconto)
+    {
+        if (preco < 0 || desconto < 0) throw new ArgumentException("Confira o preço e o desconto do item.");
+        var bruto = checked(preco * quantidade);
+        if (desconto > bruto) throw new ArgumentException("O desconto excede o valor do item.");
+        return bruto - desconto;
+    }
+
+    internal void CorrigirValores(long preco, long desconto)
+    {
+        SubtotalCentavos = CalcularSubtotal(Quantidade, preco, desconto);
+        PrecoUnitarioCentavos = preco;
+        DescontoCentavos = desconto;
     }
 }
 

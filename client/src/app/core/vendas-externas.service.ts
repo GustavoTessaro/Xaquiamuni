@@ -8,7 +8,7 @@ export const meiosVenda = ['Pix', 'Dinheiro', 'Cartao', 'Outro'] as const;
 export type CanalVenda = (typeof canaisVenda)[number];
 export type MeioVenda = (typeof meiosVenda)[number];
 export type EstadoVenda = 'Pendente' | 'Parcial' | 'Paga' | 'Cancelada';
-export type OperacaoVenda = 'criar' | 'receber' | 'cancelar';
+export type OperacaoVenda = 'criar' | 'receber' | 'cancelar' | 'editar';
 
 export interface RecebimentoInput {
   valorCentavos: string;
@@ -44,6 +44,7 @@ export interface ResumoVenda {
   saldoCentavos: string;
 }
 export interface DetalheVenda {
+  temCorrecoes?: boolean;
   resumo: ResumoVenda;
   comprador: string | null;
   descricaoCanal: string | null;
@@ -65,8 +66,31 @@ export interface DetalheVenda {
     movimentoCancelamentoId: string | null;
   }[];
 }
+export interface CorrigirVendaInput {
+  dataVenda: string;
+  canal: CanalVenda;
+  descricaoCanal: string | null;
+  comprador: string | null;
+  vencimento: string | null;
+  motivo: string;
+  itens: { id: string; precoUnitarioCentavos: string; descontoCentavos: string }[];
+}
+export type EstadoHistoricoVenda = Pick<ResumoVenda, 'dataVenda' | 'canal' | 'situacao' |
+  'totalCentavos' | 'recebidoCentavos' | 'saldoCentavos'> &
+  Pick<DetalheVenda, 'descricaoCanal' | 'comprador' | 'vencimento' | 'itens'>;
+export interface RevisaoVenda {
+  id: string;
+  numero: number;
+  tipo: string;
+  motivo: string;
+  autorId: string;
+  registradaEmUtc: string;
+  antes: EstadoHistoricoVenda;
+  depois: EstadoHistoricoVenda;
+}
 export type TentativaVenda =
   | { tipo: 'criar'; chave: string; corpo: CriarVendaInput }
+  | { tipo: 'editar'; chave: string; id: string; versao: string; corpo: CorrigirVendaInput }
   | { tipo: 'receber'; chave: string; id: string; versao: string; corpo: RecebimentoInput }
   | { tipo: 'cancelar'; chave: string; id: string; versao: string; corpo: { motivo: string } };
 
@@ -86,20 +110,26 @@ export class VendasExternasService {
   detalhe(id: string) {
     return this.http.get<DetalheVenda>(`${this.base}/${encodeURIComponent(id)}`);
   }
+  historico(id: string, pagina: number) {
+    return this.http.get<{ itens: RevisaoVenda[]; temMais: boolean }>(
+      `${this.base}/${encodeURIComponent(id)}/historico`, { params: { pagina } },
+    );
+  }
   tentativa(chave: string, operacao: OperacaoVenda) {
     return this.http.get<ResumoVenda>(`${this.base}/tentativas/${encodeURIComponent(chave)}`, {
       params: { operacao },
     });
   }
   enviar(tentativa: TentativaVenda) {
-    const url =
-      tentativa.tipo === 'criar'
-        ? this.base
-        : `${this.base}/${encodeURIComponent(tentativa.id)}/${tentativa.tipo === 'receber' ? 'recebimentos' : 'cancelar'}`;
+    const recurso = tentativa.tipo === 'criar' ? this.base : `${this.base}/${encodeURIComponent(tentativa.id)}`;
+    const url = tentativa.tipo === 'receber' ? recurso + '/recebimentos'
+      : tentativa.tipo === 'cancelar' ? recurso + '/cancelar' : recurso;
+    const versao = tentativa.tipo === 'criar' ? {} : { 'If-Match': `"${tentativa.versao}"` };
     return this.csrf.getRequestToken().pipe(
       switchMap(({ requestToken }) =>
-        this.http.post<ResumoVenda>(url, tentativa.corpo, {
-          headers: { 'X-XSRF-TOKEN': requestToken, 'Idempotency-Key': tentativa.chave },
+        this.http.request<ResumoVenda>(tentativa.tipo === 'editar' ? 'PATCH' : 'POST', url, {
+          body: tentativa.corpo,
+          headers: { ...versao, 'X-XSRF-TOKEN': requestToken, 'Idempotency-Key': tentativa.chave } as Record<string, string>,
         }),
       ),
     );

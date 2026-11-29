@@ -102,7 +102,7 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
         await admin.PostAsync<PagamentoFornecedorDto>(Financeiro + $"/compras/{compra.Resumo.Id:D}/pagamentos",
             new PagarFornecedorInput(dataEfetiva, "Pix", null, 502), HttpStatusCode.OK, Guid.NewGuid());
         await admin.PostAsync<ResumoVendaExterna>($"/api/admin/vendas-externas/{vencida.Id:D}/recebimentos",
-            new ReceberVendaExternaInput(899, hoje, "Dinheiro"), HttpStatusCode.OK, Guid.NewGuid());
+            new ReceberVendaExternaInput(899, hoje, "Dinheiro"), HttpStatusCode.OK, Guid.NewGuid(), vencida.Versao);
         var final = (await ObterResumoAsync(admin, "")).PosicaoAtual.ContasEmAberto;
         Assert.Equal((2L, "600", 1L, "200"), (final.APagar.Quantidade, final.APagar.ValorCentavos,
             final.AReceber.Quantidade, final.AReceber.ValorCentavos));

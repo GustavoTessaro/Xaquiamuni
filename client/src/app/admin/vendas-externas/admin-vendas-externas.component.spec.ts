@@ -48,6 +48,7 @@ describe('AdminVendasExternasComponent', () => {
     detalhe: vi.fn(),
     tentativa: vi.fn(),
     enviar: vi.fn(),
+    historico: vi.fn(),
   };
   let idDireto: string | undefined;
   beforeEach(() => {
@@ -138,6 +139,43 @@ describe('AdminVendasExternasComponent', () => {
       'input[name="confirmado"]',
     )!;
   }
+
+  it('mantém o rascunho após conflito e exige nova confirmação com a versão recarregada', async () => {
+    idDireto = id;
+    const atual = {
+      ...venda,
+      itens: [{ id: 'item-1', produtoId: 'p1', varianteId: 'v1', nomeProduto: 'Sabonete',
+        nomeVariante: 'Lavanda', quantidade: 2, precoUnitarioCentavos: '1200',
+        descontoCentavos: '0', subtotalCentavos: '2400' }],
+    };
+    api.detalhe.mockReturnValue(of(atual));
+    api.enviar.mockReturnValueOnce(throwError(() => new HttpErrorResponse({
+      status: 409, error: { codigo: 'versao_desatualizada', detail: 'A venda mudou.' },
+    })));
+    await render();
+    await click('Editar venda');
+    expect(fixture.nativeElement.querySelector('[name*=quantidade]')).toBeNull();
+    await field('editarPreco-item-1', '1000');
+    await field('editarMotivo', 'Preço digitado incorretamente');
+    const confirmar = () => fixture.nativeElement.querySelector('[name=confirmarEdicao]') as HTMLInputElement;
+    confirmar().click();
+    await update();
+    await click('Salvar correção');
+    expect(api.enviar).toHaveBeenCalledWith(expect.objectContaining({
+      tipo: 'editar', versao, corpo: expect.objectContaining({
+        itens: [{ id: 'item-1', precoUnitarioCentavos: '1000', descontoCentavos: '0' }],
+      }),
+    }));
+    expect(confirmar().checked).toBe(false);
+    const novaVersao = '44444444-4444-4444-8444-444444444444';
+    api.detalhe.mockReturnValue(of({ ...atual, resumo: { ...atual.resumo, versao: novaVersao } }));
+    await click('Recarregar venda e revisar correção');
+    expect(fixture.nativeElement.querySelector('[name=editarMotivo]').value).toBe('Preço digitado incorretamente');
+    confirmar().click();
+    await update();
+    await click('Salvar correção');
+    expect(api.enviar).toHaveBeenLastCalledWith(expect.objectContaining({ tipo: 'editar', versao: novaVersao }));
+  });
 
   it('protege a rota de detalhe com o guarda administrativo', () => {
     expect(routes.find((rota) => rota.path === 'admin/vendas-externas/:id')?.canActivate).toContain(

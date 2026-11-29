@@ -85,8 +85,8 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
         var recebimento = new ReceberVendaExternaInput(400, dataEfetiva, "Dinheiro");
         var chaveRecebimento = Guid.NewGuid();
         var urlVenda = vendas + $"/{venda.Id:D}";
-        var vendida = await admin.PostAsync<ResumoVendaExterna>(urlVenda + "/recebimentos", recebimento, HttpStatusCode.OK, chaveRecebimento);
-        Assert.Equal(vendida, await admin.PostAsync<ResumoVendaExterna>(urlVenda + "/recebimentos", recebimento, HttpStatusCode.OK, chaveRecebimento));
+        var vendida = await admin.PostAsync<ResumoVendaExterna>(urlVenda + "/recebimentos", recebimento, HttpStatusCode.OK, chaveRecebimento, venda.Versao);
+        Assert.Equal(vendida, await admin.PostAsync<ResumoVendaExterna>(urlVenda + "/recebimentos", recebimento, HttpStatusCode.OK, chaveRecebimento, venda.Versao));
         Assert.Equal(("Parcial", "400", "1400"), (vendida.SituacaoPagamento, vendida.RecebidoCentavos, vendida.SaldoCentavos));
 
         var detalhe = await admin.Http.GetFromJsonAsync<JsonElement>(urlVenda);

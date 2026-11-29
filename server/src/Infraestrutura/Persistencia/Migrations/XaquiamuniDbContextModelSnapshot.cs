@@ -3522,6 +3522,59 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Xaquiamuni.Infraestrutura.Persistencia.RevisaoVendaExterna", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Antes")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("AutorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Depois")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Motivo")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("Numero")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("RegistradaEmUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<Guid>("VendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("VersaoAnterior")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("VersaoResultante")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VendaId", "Numero")
+                        .IsUnique();
+
+                    b.ToTable("RevisoesVendaExterna", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RevisoesVendaExterna_Numero", "[Numero] > 0");
+                        });
+                });
+
             modelBuilder.Entity("Xaquiamuni.Infraestrutura.Persistencia.SnapshotPixPedido", b =>
                 {
                     b.Property<Guid>("PedidoId")
@@ -4599,6 +4652,15 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                     b.HasOne("Xaquiamuni.Infraestrutura.Persistencia.SolicitacaoCorreios", null)
                         .WithMany()
                         .HasForeignKey("SolicitacaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Xaquiamuni.Infraestrutura.Persistencia.RevisaoVendaExterna", b =>
+                {
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.VendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("VendaId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

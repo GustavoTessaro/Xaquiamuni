@@ -77,7 +77,7 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
         var baixa = await db.Set<BaixaVendaExterna>().AsNoTracking().SingleAsync();
         Assert.Equal(concluida.LoteId, baixa.LoteId);
         await admin.PostAsync<ResumoVendaExterna>($"{vendas}/{venda.Id:D}/cancelar",
-            new CancelarVendaExternaInput("Cancelamento de teste"), HttpStatusCode.OK, Guid.NewGuid());
+            new CancelarVendaExternaInput("Cancelamento de teste"), HttpStatusCode.OK, Guid.NewGuid(), venda.Versao);
         var posicao = (await admin.Http.GetFromJsonAsync<PosicaoProdutoAcabadoAdminResponse>(estoque + "/posicao"))!;
         Assert.Equal((7, 1, 4), (posicao.SaldoFisico, posicao.SaldoReservado, posicao.SaldoDisponivel));
         var lotes = await db.LotesProdutoAcabado.AsNoTracking().ToDictionaryAsync(l => l.Id);

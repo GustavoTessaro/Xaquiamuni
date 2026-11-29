@@ -30,18 +30,38 @@ public sealed record ResumoVendaExterna(Guid Id, Guid Versao, DateOnly DataVenda
 public sealed record DetalheVendaExterna(ResumoVendaExterna Resumo, string? Comprador, string? DescricaoCanal,
     DateOnly? Vencimento, Guid ResponsavelId, DateTimeOffset CriadaEmUtc, Guid? CanceladaPorId,
     DateTimeOffset? CanceladaEmUtc, string? MotivoCancelamento, IReadOnlyList<ItemVendaExternaDetalhe> Itens,
-    IReadOnlyList<RecebimentoVendaExternaDetalhe> Recebimentos, IReadOnlyList<BaixaVendaExternaDetalhe> Baixas);
+    IReadOnlyList<RecebimentoVendaExternaDetalhe> Recebimentos, IReadOnlyList<BaixaVendaExternaDetalhe> Baixas)
+{
+    public bool TemCorrecoes { get; init; }
+}
 public sealed record ItemVendaExternaDetalhe(Guid Id, Guid ProdutoId, Guid VarianteId, string NomeProduto,
     string NomeVariante, int Quantidade,
-    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long PrecoUnitarioCentavos,
-    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long DescontoCentavos,
-    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long SubtotalCentavos);
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString)] long PrecoUnitarioCentavos,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString)] long DescontoCentavos,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString)] long SubtotalCentavos);
 public sealed record RecebimentoVendaExternaDetalhe(Guid Id, DateOnly Data, string Meio,
-    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long ValorCentavos,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString)] long ValorCentavos,
     Guid ResponsavelId, DateTimeOffset RegistradoEmUtc);
 public sealed record BaixaVendaExternaDetalhe(Guid ItemId, Guid LoteId, Guid MovimentoId, int Quantidade,
     Guid? MovimentoCancelamentoId);
-public enum VendaExternaStatus { Sucesso, Repetida, Invalida, Conflito, Ausente }
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CorrigirVendaExternaInput(DateOnly DataVenda, string Canal, string? DescricaoCanal,
+    string? Comprador, DateOnly? Vencimento, string? Motivo, IReadOnlyList<CorrigirItemVendaExternaInput>? Itens);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CorrigirItemVendaExternaInput(Guid Id,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long? PrecoUnitarioCentavos,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long? DescontoCentavos);
+
+public sealed record EstadoComercialVendaExterna(int Formato, DateOnly DataVenda, string Canal,
+    string? DescricaoCanal, string? Comprador, DateOnly? Vencimento, string Situacao,
+    string TotalCentavos, string RecebidoCentavos, string SaldoCentavos, IReadOnlyList<ItemVendaExternaDetalhe> Itens);
+
+public sealed record RevisaoVendaExternaDto(Guid Id, int Numero, string Tipo, Guid VersaoAnterior, Guid VersaoResultante,
+    string Motivo, Guid AutorId, DateTimeOffset RegistradaEmUtc, EstadoComercialVendaExterna Antes,
+    EstadoComercialVendaExterna Depois);
+public sealed record PaginaHistoricoVendaExterna(IReadOnlyList<RevisaoVendaExternaDto> Itens, bool TemMais);
+
+public enum VendaExternaStatus { Sucesso, Repetida, Invalida, Conflito, Ausente, VersaoDesatualizada }
 public sealed record VendaExternaResultado(VendaExternaStatus Status, ResumoVendaExterna? Venda = null, string? Erro = null);
 
 public interface IGerenciarVendasExternas
@@ -51,6 +71,9 @@ public interface IGerenciarVendasExternas
     Task<DetalheVendaExterna?> ConsultarAsync(Guid id, CancellationToken ct);
     Task<ResumoVendaExterna?> ConsultarTentativaAsync(Guid autor, Guid chave, string operacao, CancellationToken ct);
     Task<VendaExternaResultado> CriarAsync(CriarVendaExternaInput input, Guid autor, Guid chave, CancellationToken ct);
-    Task<VendaExternaResultado> ReceberAsync(Guid id, ReceberVendaExternaInput input, Guid autor, Guid chave, CancellationToken ct);
-    Task<VendaExternaResultado> CancelarAsync(Guid id, CancelarVendaExternaInput input, Guid autor, Guid chave, CancellationToken ct);
+    Task<PaginaHistoricoVendaExterna?> ConsultarHistoricoAsync(Guid id, int pagina, CancellationToken ct);
+    Task<VendaExternaResultado> CorrigirAsync(Guid id, CorrigirVendaExternaInput input, Guid autor, Guid chave,
+        Guid versao, CancellationToken ct);
+    Task<VendaExternaResultado> ReceberAsync(Guid id, ReceberVendaExternaInput input, Guid autor, Guid chave, CancellationToken ct, Guid versao);
+    Task<VendaExternaResultado> CancelarAsync(Guid id, CancelarVendaExternaInput input, Guid autor, Guid chave, CancellationToken ct, Guid versao);
 }

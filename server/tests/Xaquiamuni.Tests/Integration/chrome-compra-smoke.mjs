@@ -101,7 +101,7 @@ try {
         return;
       }
       const perda = quitacoesSemResposta.get(data.sessionId);
-      if (local && perda && request.method === 'POST' && new URL(request.url).pathname === perda.rota) {
+      if (local && perda && request.method === (perda.metodo ?? 'POST') && new URL(request.url).pathname === perda.rota) {
         if (data.params.responseStatusCode === undefined) {
           postsFinanceiros++;
           perda.chave = Object.entries(request.headers).find(([nome]) => nome.toLowerCase() === 'idempotency-key')?.[1];
@@ -1829,9 +1829,126 @@ try {
       await waitFor(vendaAberta, 'Venda externa não abriu pelo link');
       await a.ir(rotaVenda);
       await waitFor(vendaAberta, 'Venda externa não abriu após recarregar');
+      await waitFor(() => a.ev(`!!(${botaoFinanceiro('Editar venda')})`), 'Edição de venda disponível');
+      if (width === 1280) {
+        await a.ev("document.querySelector('.admin-theme-toggle').click()");
+      }
+      await a.ev(`(${botaoFinanceiro('Editar venda')}).click()`);
+      await waitFor(() => a.ev("!!document.querySelector('input[id][inputmode=numeric], input[inputmode=numeric][required]')"),
+        'Campos da correção');
+      assert.ok(await a.ev(`(() => {
+        const form = [...document.forms].find(f => f.querySelector('[name=editarMotivo]'));
+        const campos = [...form.querySelectorAll('input')];
+        return campos.filter(i => i.inputMode==='numeric').length === 2 &&
+          !form.querySelector('[name*=quantidade], [name=produto], [name=variante]');
+      })()`));
+      const preencherCorrecao = (preco, desconto) => a.ev(`(() => {
+        const form = [...document.forms].find(f => f.querySelector('[name=editarMotivo]'));
+        const [p,d] = form.querySelectorAll('input[inputmode=numeric]');
+        for (const [campo,valor] of [[p,${JSON.stringify(preco)}],[d,${JSON.stringify(desconto)}],
+          [form.querySelector('[name=editarMotivo]'),'Conferência comercial em ${width} px']]) {
+          campo.value=valor; campo.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        return p.value;
+      })()`);
+      assert.equal(await preencherCorrecao('400', '0'), 'R$ 4,00');
+      await waitFor(() => a.ev("document.querySelector('main').textContent.includes('abaixo do valor já recebido')"), 'Total abaixo do recebido');
+      assert.equal(await preencherCorrecao(width === 375 ? '600' : '700', width === 375 ? '100' : '200'),
+        width === 375 ? 'R$ 6,00' : 'R$ 7,00');
+      await waitFor(() => a.ev("document.querySelector('main').textContent.includes('Corrigido: R$ 5,00')"), 'Prévia do total');
+      assert.ok(await a.ev('document.documentElement.scrollWidth <= innerWidth'));
+      await a.ev("document.querySelector('[name=confirmarEdicao]').click()");
+      await a.ev(`(${botaoFinanceiro('Salvar correção')}).click()`);
+      await waitFor(() => a.ev("document.querySelector('main').textContent.includes('Venda com correções registradas') && !document.querySelector('[name=editarMotivo]')"), 'Correção confirmada');
+      await a.ev(`(${botaoFinanceiro('Consultar histórico')}).click()`);
+      await waitFor(() => a.ev(`document.querySelector('main').textContent.includes('Conferência comercial em ${width} px')`), 'Histórico de correções');
+      if (width === 1280) await a.ev("document.querySelector('.admin-theme-toggle').click()");
       assert.ok(await a.ev('document.documentElement.scrollWidth <= innerWidth'));
       console.log('Compras, Voltar/Avançar e detalhe de venda externa em ' + width + ' px.');
     }
+    const apiVenda = '/api/admin/vendas-externas/' + vendaId;
+    await a.ir('/admin/vendas-externas/' + vendaId);
+    const acaoVenda = async (texto, etapa = texto) => {
+      await waitFor(() => a.ev(`!!(${botaoFinanceiro(texto)})`), etapa);
+      await a.ev(`(${botaoFinanceiro(texto)}).click()`);
+    };
+    await acaoVenda('Editar venda');
+    await waitFor(() => a.ev("!!document.querySelector('[name=editarMotivo]')"), 'Rascunho para simular conflito');
+    const preencherMotivo = motivo => a.ev(`(() => {
+      const campo = document.querySelector('[name=editarMotivo]');
+      campo.value = ${JSON.stringify(motivo)};
+      campo.dispatchEvent(new Event('input', { bubbles: true }));
+      const confirma = document.querySelector('[name=confirmarEdicao]');
+      if (!confirma.checked) confirma.click();
+    })()`);
+    const concorrente = await a.ev(`(async rota => {
+      const { resumo, comprador, descricaoCanal, vencimento, itens } = await fetch(rota).then(r => r.json());
+      const { requestToken } = await fetch('/api/auth/csrf').then(r => r.json());
+      return (await fetch(rota, { method:'PATCH', headers:{
+        'If-Match':'"' + resumo.versao + '"', 'Idempotency-Key':crypto.randomUUID(),
+        'Content-Type':'application/json', 'X-XSRF-TOKEN':requestToken
+      }, body:JSON.stringify({ dataVenda:resumo.dataVenda,canal:resumo.canal,descricaoCanal,comprador,vencimento:'2026-12-01',
+        motivo:'Conferência concorrente',itens:itens.map(({id,precoUnitarioCentavos,descontoCentavos})=>({id,precoUnitarioCentavos,descontoCentavos})) }) })).status;
+    })(${JSON.stringify(apiVenda)})`);
+    assert.equal(concorrente, 200);
+    console.log('Venda externa: correção concorrente gravada.');
+    await preencherMotivo('Rascunho preservado');
+    await acaoVenda('Salvar correção', 'Salvar rascunho desatualizado');
+    await waitFor(() => a.ev(`!!(${botaoFinanceiro('Recarregar venda e revisar correção')})`), 'Conflito de versão da venda');
+    assert.equal(await a.ev("document.querySelector('[name=editarMotivo]').value"), 'Rascunho preservado');
+    await acaoVenda('Recarregar venda e revisar correção');
+    await waitFor(() => a.ev(`(() => {
+      const campo = document.querySelector('[name=confirmarEdicao]');
+      return !!campo && !campo.checked && !campo.matches(':disabled') &&
+        ![...document.querySelectorAll('main button')].some(b=>b.textContent.trim()==='Recarregar venda e revisar correção');
+    })()`), 'Reconfirmação da edição após recarregar');
+    console.log('Venda externa: conflito recusado e rascunho preservado.');
+    await a.ev(`(() => {
+      const campo = document.querySelector('[name=editarComprador]');
+      campo.value = 'Comprador conferido';
+      campo.dispatchEvent(new Event('input', {bubbles:true}));
+    })()`);
+    const perdaVenda = { rota: apiVenda, metodo: 'PATCH' };
+    quitacoesSemResposta.set(a.sessionId, perdaVenda);
+    await preencherMotivo('Correção recuperada');
+    await acaoVenda('Salvar correção', 'Salvar correção com a versão recarregada');
+    await waitFor(() => Promise.resolve(perdaVenda.status === 200), 'Resposta da edição descartada após confirmação no servidor');
+    await waitFor(() => a.ev("!!document.querySelector('main [role=alert]')"), 'Resposta incerta exibida no painel');
+    console.log('Venda externa: resposta descartada após gravar a correção.');
+    await a.ir('/admin/vendas-externas/' + vendaId);
+    await waitFor(() => a.ev("document.querySelector('main')?.textContent.includes('Comprador conferido')"), 'Tentativa de edição recuperada');
+    await acaoVenda('Consultar histórico');
+    await waitFor(() => a.ev("document.querySelector('main').textContent.split('Correção recuperada').length === 2"), 'Uma revisão da tentativa recuperada');
+    console.log('Venda externa: tentativa recuperada e revisão única conferida.');
+    const cancelavel = await a.ev(`(async rota => {
+      const original = await fetch(rota).then(r => r.json());
+      const { requestToken } = await fetch('/api/auth/csrf').then(r => r.json());
+      const post = (url, corpo) => fetch(url, {method:'POST',headers:{
+        'Content-Type':'application/json', 'X-XSRF-TOKEN':requestToken,'Idempotency-Key':crypto.randomUUID()
+      }, body:JSON.stringify(corpo)});
+      const item = original.itens[0];
+      const estoque = await post('/api/admin/estoque/produtos-acabados/variantes/' + item.varianteId + '/entradas',
+        {tipo:'EntradaManual',quantidade:1,condicaoDestino:'Vendavel',semControleValidade:true,motivo:'Ensaio de cancelamento'});
+      if (estoque.status !== 201) return { erro:estoque.status };
+      return post('/api/admin/vendas-externas', {dataVenda:original.resumo.dataVenda, canal:'Feira', comprador:'Ensaio de cancelamento',
+        itens:[{produtoId:item.produtoId,varianteId:item.varianteId,quantidade:1,precoUnitarioCentavos:'500',descontoCentavos:'0'}] })
+        .then(r=>r.json());
+    })(${JSON.stringify(apiVenda)})`);
+    assert.match(cancelavel.id, /^[0-9a-f-]{36}$/);
+    await a.ir('/admin/vendas-externas/' + cancelavel.id);
+    await acaoVenda('Cancelar venda');
+    await waitFor(() => a.ev("!!document.querySelector('textarea[name=motivo]')"), 'Formulário de cancelamento');
+    await a.ev(`(() => {
+      const campo = document.querySelector('[name=motivo]');
+      campo.value = 'Registro de teste indevido';
+      campo.dispatchEvent(new Event('input', {bubbles:true}));
+      document.querySelector('[name=confirmado]').click();
+    })()`);
+    await acaoVenda('Confirmar cancelamento');
+    await waitFor(() => a.ev("document.querySelector('main').textContent.includes('baixa compensada')"), 'Baixa compensada no cancelamento');
+    await acaoVenda('Consultar histórico');
+    await waitFor(() => a.ev("document.querySelector('main').textContent.includes('Cancelamento · Revisão 1')"), 'Revisão de cancelamento');
+    console.log('Venda externa: cancelamento e revisão terminal conferidos.');
     await c.ir('/admin/vendas-externas/' + vendaId);
     await waitFor(() => c.ev(`location.pathname === '/admin/login'`), 'Cliente acessou a rota administrativa de venda');
     await a.ir('/admin/vendas-externas/00000000-0000-4000-8000-000000000001');

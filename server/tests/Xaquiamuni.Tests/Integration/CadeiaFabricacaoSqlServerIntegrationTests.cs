@@ -555,18 +555,19 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
             }
         }
 
-        public async Task<HttpResponseMessage> EnviarAsync(string url, object corpo, Guid? chave = null)
+        public async Task<HttpResponseMessage> EnviarAsync(string url, object corpo, Guid? chave = null, Guid? versao = null)
         {
             var csrf = await Http.GetFromJsonAsync<JsonElement>("/api/auth/csrf");
             using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(corpo) };
             request.Headers.Add("X-XSRF-TOKEN", csrf.GetProperty("requestToken").GetString());
             if (chave.HasValue) request.Headers.Add("Idempotency-Key", chave.Value.ToString("D"));
+            if (versao.HasValue) request.Headers.IfMatch.ParseAdd($"\"{versao.Value:D}\"");
             return await Http.SendAsync(request);
         }
 
-        public async Task<T> PostAsync<T>(string url, object corpo, HttpStatusCode esperado, Guid? chave = null)
+        public async Task<T> PostAsync<T>(string url, object corpo, HttpStatusCode esperado, Guid? chave = null, Guid? versao = null)
         {
-            using var resposta = await EnviarAsync(url, corpo, chave);
+            using var resposta = await EnviarAsync(url, corpo, chave, versao);
             Assert.True(resposta.StatusCode == esperado,
                 $"{url}: esperado {(int)esperado}, recebido {(int)resposta.StatusCode}: {await resposta.Content.ReadAsStringAsync()}");
             return (await resposta.Content.ReadFromJsonAsync<T>())!;

@@ -22,20 +22,30 @@ public static class AdminVendasExternasEndpoints
         group.MapGet("", ListarAsync);
         group.MapGet("/{id:guid}", async Task<IResult> (Guid id, IGerenciarVendasExternas vendas, CancellationToken ct) =>
             await vendas.ConsultarAsync(id, ct) is { } venda ? Results.Ok(venda) : Results.NotFound());
+        group.MapGet("/{id:guid}/historico", async Task<IResult> (Guid id, int? pagina,
+            IGerenciarVendasExternas vendas, CancellationToken ct) =>
+        {
+            if (pagina is < 1 or > 10000) return Invalida("Confira a página do histórico.");
+            return await vendas.ConsultarHistoricoAsync(id, pagina ?? 1, ct) is { } historico
+                ? Results.Ok(historico) : Results.NotFound();
+        });
         group.MapGet("/tentativas/{chave:guid}", async Task<IResult> (Guid chave, string? operacao, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
         {
             if (!Autor(ctx, out var autor)) return Results.Forbid();
-            if (operacao is not (null or "criar" or "receber" or "cancelar")) return Invalida("Informe uma operação válida.");
+            if (operacao is not (null or "criar" or "receber" or "cancelar" or "editar")) return Invalida("Informe uma operação válida.");
             return await vendas.ConsultarTentativaAsync(autor, chave, operacao ?? "criar", ct) is { } venda ? Results.Ok(venda) : Results.NotFound();
         });
         group.MapPost("", (CriarVendaExternaInput input, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
             OperarAsync(ctx, (autor, chave) => vendas.CriarAsync(input, autor, chave, ct), criar: true))
             .RequireXaquiamuniAntiforgery();
         group.MapPost("/{id:guid}/recebimentos", (Guid id, ReceberVendaExternaInput input, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
-            OperarAsync(ctx, (autor, chave) => vendas.ReceberAsync(id, input, autor, chave, ct)))
+            OperarVersionadoAsync(ctx, (autor, chave, versao) => vendas.ReceberAsync(id, input, autor, chave, ct, versao)))
             .RequireXaquiamuniAntiforgery();
         group.MapPost("/{id:guid}/cancelar", (Guid id, CancelarVendaExternaInput input, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
-            OperarAsync(ctx, (autor, chave) => vendas.CancelarAsync(id, input, autor, chave, ct)))
+            OperarVersionadoAsync(ctx, (autor, chave, versao) => vendas.CancelarAsync(id, input, autor, chave, ct, versao)))
+            .RequireXaquiamuniAntiforgery();
+        group.MapPatch("/{id:guid}", (Guid id, CorrigirVendaExternaInput input, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
+            OperarVersionadoAsync(ctx, (autor, chave, versao) => vendas.CorrigirAsync(id, input, autor, chave, versao, ct)))
             .RequireXaquiamuniAntiforgery();
     }
 
@@ -69,9 +79,23 @@ public static class AdminVendasExternasEndpoints
             VendaExternaStatus.Sucesso when criar => Results.Created($"{Rota}/{resposta.Venda!.Id:D}", resposta.Venda),
             VendaExternaStatus.Sucesso or VendaExternaStatus.Repetida => Results.Ok(resposta.Venda),
             VendaExternaStatus.Ausente => Results.NotFound(),
+            VendaExternaStatus.VersaoDesatualizada => Results.Problem(statusCode: 409,
+                detail: "A venda mudou. Recarregue os dados e revise a operação.",
+                extensions: new Dictionary<string, object?> { ["codigo"] = "versao_desatualizada" }),
             VendaExternaStatus.Conflito => Results.Problem(statusCode: 409, detail: resposta.Erro),
             _ => Invalida(resposta.Erro ?? "Confira os dados da venda."),
         };
+    }
+
+    private static Task<IResult> OperarVersionadoAsync(HttpContext ctx,
+        Func<Guid, Guid, Guid, Task<VendaExternaResultado>> executar)
+    {
+        var tags = ctx.Request.Headers.IfMatch;
+        if (tags.Count != 1 || tags[0] is not { Length: 38 } tag || tag[0] != '"' || tag[^1] != '"' ||
+            !Guid.TryParseExact(tag.AsSpan(1, 36), "D", out var versao) || versao == Guid.Empty)
+            return Task.FromResult(Results.Problem(statusCode: 400, detail: "Informe a versão da venda em If-Match.",
+                extensions: new Dictionary<string, object?> { ["codigo"] = "versao_obrigatoria" }));
+        return OperarAsync(ctx, (autor, chave) => executar(autor, chave, versao));
     }
 
     private static bool Autor(HttpContext ctx, out Guid autor) =>
