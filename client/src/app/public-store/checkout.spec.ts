@@ -578,6 +578,7 @@ describe('checkout integrado aos contratos HTTP', () => {
 
   it.each([
     [409, 'itens_indisponiveis', false, 'Não há estoque'],
+    [409, 'pix_indisponivel', false, 'pagamento via PIX está temporariamente indisponível'],
     [409, 'chave_em_uso', true, 'entrou em conflito'],
     [403, null, false, 'não está habilitada'],
     [400, null, false, 'solicitação foi recusada'],

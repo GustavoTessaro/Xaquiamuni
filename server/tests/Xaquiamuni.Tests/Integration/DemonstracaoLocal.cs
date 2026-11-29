@@ -260,7 +260,7 @@ internal sealed class AmbienteDemonstracao(
         HostE2ECompra? host = null;
         try
         {
-            banco = await SqlServerTestDatabase.CreateAsync();
+            banco = await SqlServerTestDatabase.CreateAsync(semPix: true);
             // Este host só aceita o banco descartável que acabou de ser criado.
             host = new HostE2ECompra(banco, angular, temporario, promocoesComerciais: true,
                 municipiosPorCep: new Dictionary<string, string> { [Cep] = Ibge },

@@ -164,7 +164,7 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
             string nomeBanco;
             string conexaoMaster;
             Uri endereco;
-            await using (var db = await SqlServerTestDatabase.CreateAsync())
+            await using (var db = await SqlServerTestDatabase.CreateAsync(semPix: pixManual))
             {
                 nomeBanco = db.NomeBanco;
                 conexaoMaster = new SqlConnectionStringBuilder(db.ConexaoIsolada) { InitialCatalog = "master" }.ConnectionString;
@@ -187,7 +187,7 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
                         ? new ContaE2E(Guid.Empty, $"e2e-{Guid.NewGuid():N}@example.test", $"E2e!{Guid.NewGuid():N}a1")
                         : await host.CriarContaAsync(XaquiamuniRoles.Cliente);
                     var fluxo = relogio is null ? null : new JornadaCompraE2E(host, relogio, admin.Id, cliente.Email);
-                    var outroCliente = jornada || validarConta ? await host.CriarContaAsync(XaquiamuniRoles.Cliente) : null;
+                    var outroCliente = jornada || validarConta || postal ? await host.CriarContaAsync(XaquiamuniRoles.Cliente) : null;
                     var seed = fluxo is null ? null : await fluxo.SemearAsync();
                     Guid? varianteAuditoria = null;
                     Guid? insumoFinanceiro = null;

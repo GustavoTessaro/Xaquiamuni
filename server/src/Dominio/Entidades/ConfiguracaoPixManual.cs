@@ -48,6 +48,20 @@ public sealed class ConfiguracaoPixManual
         };
     }
 
+    public bool PodeEmitirInstrucoes()
+    {
+        try
+        {
+            var validada = Criar(TipoChave, ChavePix, NomeRecebedor, InstrucoesAdicionais);
+            return ChavePix == validada.ChavePix && NomeRecebedor == validada.NomeRecebedor
+                && InstrucoesAdicionais == validada.InstrucoesAdicionais;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
     private static bool ChaveValida(TipoChavePixManual tipo, string chave) => tipo switch
     {
         TipoChavePixManual.Aleatoria => chave.Length == 36 && Guid.TryParseExact(chave, "D", out var id) && id != Guid.Empty,

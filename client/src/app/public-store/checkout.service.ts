@@ -190,6 +190,10 @@ export class CheckoutService {
         armazenamento.removeItem(chaveLocal);
         return erro(erroPostal(falha));
       }
+      if (falha.status === 409 && codigo === 'pix_indisponivel') {
+        armazenamento.removeItem(chaveLocal);
+        return erro('O pagamento via PIX está temporariamente indisponível. Tente novamente mais tarde.');
+      }
       if (falha.status === 409 && codigo === 'oferta_entrega_invalida') {
         armazenamento.removeItem(chaveLocal);
         return { estado: 'oferta_alterada' };

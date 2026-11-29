@@ -19,6 +19,9 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         await using var db = banco.CreateVerificationContext();
         var (produto, padrao, alternativa) = await CriarProdutoCompravelAsync(db, categoriaAnteriorAVersao: true);
         await db.Database.MigrateAsync();
+        db.ConfiguracoesPixManual.Add(ConfiguracaoPixManual.Criar(
+            TipoChavePixManual.Email, "pix@example.test", "Loja de teste", null));
+        await db.SaveChangesAsync();
         await EntrarAsync(db, padrao.Id, 1, DateOnly.FromDateTime((await LerUtcSqlAsync(db)).UtcDateTime).AddDays(10));
         var clienteId = await CriarClienteCompraAsync(db);
         using var factory = CriarApiPedidos(banco);

@@ -26,7 +26,7 @@ export async function validarCorreios({ a, c, call, waitFor, dados, abrir, login
   const largura = contexto => contexto.ev('document.documentElement.scrollWidth <= innerWidth');
 
   assert.equal(await escrever('/api/admin/configuracoes/pix-manual', 'PUT', {
-    tipoChave: 'Email', revisao: 0, chavePix: 'postal@example.test', nomeRecebedor: 'Loja E2E',
+    tipoChave: 'Email', revisao: 1, chavePix: 'postal@example.test', nomeRecebedor: 'Loja E2E',
   }), 200);
   assert.equal(await escrever('/api/admin/estoque/produtos-acabados/variantes/' + dados.varianteFinanceiro + '/entradas', 'POST', {
     tipo: 'EntradaManual', quantidade: 3, condicaoDestino: 'Vendavel', semControleValidade: true, motivo: 'Homologação postal',
@@ -197,6 +197,11 @@ export async function validarCorreios({ a, c, call, waitFor, dados, abrir, login
     const snapshot = await c.ev(`fetch(${JSON.stringify('/api' + rota)}).then(r=>r.json()).then(x=>x.endereco)`);
     assert.deepEqual([snapshot.cep, snapshot.uf, snapshot.cidade, snapshot.logradouro, snapshot.numero],
       ['95200000', 'RS', 'Vacaria', 'Rua de teste', String(width)]);
+    await clicar(a, 'Copiar endereço');
+    await texto(a, 'Endereço copiado.');
+    assert.equal(await a.ev('window.cepCopiado'),
+      [`Rua de teste, ${width}`, snapshot.complemento, snapshot.bairro, 'Vacaria/RS', 'CEP 95200000']
+        .filter(Boolean).join(' · '));
     if (width === 1280) {
       await a.ev("document.querySelector('.admin-theme-toggle').click()");
       await waitFor(() => a.ev("document.querySelector('.admin-shell').dataset.adminTheme === 'dark'"), 'ADMIN escuro');
@@ -369,12 +374,42 @@ export async function validarCorreios({ a, c, call, waitFor, dados, abrir, login
     await texto(c, 'AB123456789BR');
     assert.equal(await c.ev("document.querySelector('main a[href^=\"https://rastreamento.correios.com.br\"]').href"),
       'https://rastreamento.correios.com.br/app/index.php');
+    if (width === 375) {
+      await call('Browser.grantPermissions', {
+        origin: await c.ev('location.origin'), browserContextId: c.browserContextId,
+        permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+      });
+      await call('Page.bringToFront', {}, c.sessionId);
+      const copiar = "document.querySelector('app-postagem-pedido button').click()";
+      const painel = 'app-postagem-pedido';
+      const status = mensagem => waitFor(() => c.ev(`document.querySelector('${painel} [role=status]')?.textContent.includes(${JSON.stringify(mensagem)})`), mensagem);
+      assert.equal(await c.ev(`!!document.querySelector('${painel}') && !document.querySelector('${painel} [role=status]')`), true);
+      await c.ev(copiar);
+      await status('Código copiado.');
+      assert.equal(await c.ev('navigator.clipboard.readText()'), 'AB123456789BR');
+      await c.ev("Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: () => Promise.reject(new Error()) })");
+      await c.ev(copiar);
+      await status('Selecione o código exibido');
+      await c.ev("delete navigator.clipboard.writeText");
+      const estranho = await abrir('/login');
+      await login(estranho, dados.outroCliente, '/api/auth');
+      assert.equal(await estranho.ev(`fetch(${JSON.stringify('/api' + pedido)}).then(r => r.status)`), 404);
+      await estranho.ir(pedido);
+      await waitFor(() => estranho.ev("!document.querySelector('app-postagem-pedido') && !!document.querySelector('main [role=alert], main p')"), 'Pedido protegido');
+      assert.ok(await estranho.ev("!document.querySelector('main').textContent.includes('AB123456789BR')"));
+    }
     await texto(c, 'Entrega confirmada em');
     assert.ok(await largura(a));
     assert.ok(await largura(c));
     for (const chave of ['original', 'natal', 'black-friday', 'pascoa', 'ano-novo', 'dia-das-maes']) {
       const revisao = await a.ev("fetch('/api/admin/loja/tema').then(r=>r.json()).then(x=>x.publicacao.revisao)");
       assert.equal(await escrever('/api/admin/loja/tema', 'PUT', { chave, revisaoEsperada: revisao }), 200);
+      for (const [lista, item] of [['/cotacoes-correios', rota], ['/pedidos', pedido]]) {
+        await c.ir(lista);
+        await waitFor(() => c.ev(`document.querySelector('app-store-layout')?.dataset.theme === ${JSON.stringify(chave)}
+          && !!document.querySelector(${JSON.stringify('main a:is([href="' + item + '"], [href^="' + item + '?"])')})`), 'Listagem com tema ' + chave);
+        assert.ok(await largura(c));
+      }
       await c.ir(rota);
       await waitFor(() => c.ev("document.querySelector('app-store-layout')?.dataset.theme === " + JSON.stringify(chave)),
         'Cotação com tema ' + chave);

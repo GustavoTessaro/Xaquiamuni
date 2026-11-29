@@ -21,6 +21,9 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         var db = banco.Services.GetRequiredService<XaquiamuniDbContext>();
         var (produto, padrao, alternativa) = await CriarProdutoCompravelAsync(db, categoriaAnteriorAVersao: true);
         await db.Database.MigrateAsync();
+        db.ConfiguracoesPixManual.Add(ConfiguracaoPixManual.Criar(
+            TipoChavePixManual.Email, "pix@example.test", "Loja de teste", null));
+        await db.SaveChangesAsync();
         await EntrarAsync(db, padrao.Id, 4);
         await EntrarAsync(db, alternativa.Id, 3);
         var clienteId = await CriarClienteCompraAsync(db);
@@ -80,7 +83,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
 
         var chave = Guid.NewGuid();
         using var pixConfig = await SalvarPixAsync(novoAdmin,
-            new SalvarPixManualRequest("Email", "loja@example.com", "Loja teste", null, 0, true), csrfAdmin);
+            new SalvarPixManualRequest("Email", "loja@example.com", "Loja teste", null, 1, true), csrfAdmin);
         Assert.True(pixConfig.IsSuccessStatusCode, await pixConfig.Content.ReadAsStringAsync());
         using var criada = await PostPedidoAsync(novoCliente, enviado, chave, csrf);
         Assert.Equal(HttpStatusCode.Created, criada.StatusCode);
@@ -100,7 +103,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         Assert.Equal("1199", Assert.Single(erro.GetProperty("precosAtuais").EnumerateArray())
             .GetProperty("preco").GetProperty("finalCentavos").GetString());
         using var segundaConfig = await SalvarPixAsync(novoAdmin,
-            new SalvarPixManualRequest("Email", "nova@example.com", "Loja teste", null, 1, true), csrfAdmin);
+            new SalvarPixManualRequest("Email", "nova@example.com", "Loja teste", null, 2, true), csrfAdmin);
         Assert.Equal(HttpStatusCode.OK, segundaConfig.StatusCode);
         using var replay = await PostPedidoAsync(novoCliente, enviado, chave, csrf);
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);

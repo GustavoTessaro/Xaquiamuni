@@ -28,6 +28,7 @@ public enum CriarPedidoCompraStatus
     CotacaoCorreiosExpirada,
     CotacaoCorreiosNaoAceita,
     CotacaoCorreiosConvertida,
+    PixIndisponivel,
 }
 
 public sealed record CriarPedidoCompraResult(

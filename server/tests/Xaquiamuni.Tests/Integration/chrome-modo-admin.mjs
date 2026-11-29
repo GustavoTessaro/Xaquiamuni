@@ -48,7 +48,7 @@ export async function validarModoAdmin({ a, c, call, waitFor, login, dados, admi
     titulo: 'Compromisso de homologação', data: hoje, horarioInicial: '09:00', horarioFinal: '09:30',
   }), 201);
   assert.equal(await escrever('/api/admin/configuracoes/pix-manual', 'PUT', {
-    tipoChave: 'Email', revisao: 0, chavePix: 'modo-admin@example.test', nomeRecebedor: 'Loja E2E',
+    tipoChave: 'Email', revisao: 1, chavePix: 'modo-admin@example.test', nomeRecebedor: 'Loja E2E',
   }), 200);
   assert.equal(await escrever('/api/admin/estoque/produtos-acabados/variantes/' + dados.varianteFinanceiro + '/entradas', 'POST', {
     tipo: 'EntradaManual', quantidade: 3, condicaoDestino: 'Vendavel', semControleValidade: true, motivo: 'Homologação visual',

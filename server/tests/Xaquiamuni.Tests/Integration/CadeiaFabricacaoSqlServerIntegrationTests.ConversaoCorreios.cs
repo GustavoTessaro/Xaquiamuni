@@ -206,15 +206,6 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
 
         var chaveA = Guid.NewGuid();
         var chaveB = Guid.NewGuid();
-        using var configPix = new HttpRequestMessage(HttpMethod.Put, "/api/admin/configuracoes/pix-manual")
-        {
-            Content = JsonContent.Create(new SalvarPixManualRequest("Email", "loja@example.test", "Loja teste", null, 0, true)),
-        };
-        configPix.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
-        configPix.Headers.Add("X-XSRF-TOKEN", await TokenComprovanteAsync(admin));
-        using var pixSalvo = await admin.Http.SendAsync(configPix);
-        Assert.Equal(HttpStatusCode.OK, pixSalvo.StatusCode);
-
         var payload = new { conversaoCorreiosId = token };
         var csrf = await TokenComprovanteAsync(cliente);
         async Task<HttpResponseMessage> ConverterAsync(Guid chave)
@@ -224,6 +215,23 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
             request.Headers.Add("Idempotency-Key", chave.ToString("D"));
             return await cliente.Http.SendAsync(request);
         }
+        await db.ConfiguracoesPixManual.ExecuteDeleteAsync();
+        using (var semPix = await ConverterAsync(chaveA))
+            await ConferirErroPostalAsync(semPix, 409, "pix_indisponivel");
+        Assert.Single(await db.Pedidos.ToListAsync());
+        Assert.Single(await db.ReservasProdutoAcabado.ToListAsync());
+        Assert.Equal(SituacaoCotacaoCorreios.Aceita,
+            await db.Set<SolicitacaoCorreios>().Where(x => x.Id == id).Select(x => x.Situacao).SingleAsync());
+
+        using var configPix = new HttpRequestMessage(HttpMethod.Put, "/api/admin/configuracoes/pix-manual")
+        {
+            Content = JsonContent.Create(new SalvarPixManualRequest("Email", "loja@example.test", "Loja teste", null, 0, true)),
+        };
+        configPix.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        configPix.Headers.Add("X-XSRF-TOKEN", await TokenComprovanteAsync(admin));
+        using var pixSalvo = await admin.Http.SendAsync(configPix);
+        Assert.Equal(HttpStatusCode.OK, pixSalvo.StatusCode);
+
         var corrida = await Task.WhenAll(ConverterAsync(chaveA), ConverterAsync(chaveB));
         using var a = corrida[0];
         using var b = corrida[1];

@@ -215,6 +215,8 @@ public static class PedidosClienteEndpoints
             CriarPedidoCompraStatus.ConflitoIdempotencia =>
                 Conflito("chave_em_uso", "Esta chave já foi usada para outro conteúdo."),
             CriarPedidoCompraStatus.PrecoAlterado => ResponderPrecoAlterado(resultado),
+            CriarPedidoCompraStatus.PixIndisponivel =>
+                Conflito("pix_indisponivel", "O pagamento via PIX está temporariamente indisponível. Tente novamente mais tarde."),
             CriarPedidoCompraStatus.ConflitoConcorrencia =>
                 Conflito("conflito_concorrencia", "Tente novamente com a mesma chave."),
             CriarPedidoCompraStatus.OfertaEntregaInvalida =>

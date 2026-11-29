@@ -119,6 +119,10 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : ICriarPedidoComp
             if (postal is not null)
                 dados = dados.Select(x => x with { PrecoAceitoCentavos = x.PrecoUnitarioCentavos }).ToArray();
 
+            var configuracaoPix = await EfPagamentoPixManual.LerParaPedidoAsync(_dbContext, cancellationToken);
+            if (configuracaoPix is null || !configuracaoPix.PodeEmitirInstrucoes())
+                return new(CriarPedidoCompraStatus.PixIndisponivel);
+
             var numeroPublico = await ReservarNumeroPublicoAsync(cancellationToken);
             if (numeroPublico is null)
                 return new(CriarPedidoCompraStatus.ConflitoConcorrencia);
@@ -134,7 +138,6 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : ICriarPedidoComp
                 return new(CriarPedidoCompraStatus.LimiteMonetarioExcedido);
             }
 
-            var configuracaoPix = await EfPagamentoPixManual.LerParaPedidoAsync(_dbContext, cancellationToken);
             _dbContext.Add(SnapshotPixPedido.Criar(pedido.Id, configuracaoPix));
             var registro = _dbContext.Pedidos.Add(pedido);
             registro.Property<Guid?>("ChaveIdempotencia").CurrentValue = input.ChaveIdempotencia;

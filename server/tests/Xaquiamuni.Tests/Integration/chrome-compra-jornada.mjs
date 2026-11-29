@@ -294,7 +294,7 @@ export async function validarJornada({ abrir, waitFor, checkpoint, call, cliente
       await configurarCnpj();
     }
     etapa = 'catálogo e carrinho';
-    const pixInicial = pixManual ? await configurarPix(true) : null;
+    let pixInicial = null;
     await estoque(7, 0, 7);
     await c.ir('/produtos');
     await pronto(c, `(() => {
@@ -338,6 +338,14 @@ export async function validarJornada({ abrir, waitFor, checkpoint, call, cliente
     await tem(c, 'Rua da retirada de ensaio');
     await tem(c, 'Retire no balcão de ensaio.');
     await tem(c, '0,00');
+    if (pixManual) {
+      await clicar(c, 'Confirmar pedido');
+      await tem(c, 'pagamento via PIX está temporariamente indisponível');
+      assert.equal((await api(c, '/api/pedidos')).body.itens.length, 0);
+      assert.equal(await c.ev("location.pathname"), '/checkout');
+      await estoque(7, 0, 7);
+      pixInicial = await configurarPix(true);
+    }
     await clicar(c, 'Confirmar pedido');
     const caminho = await pronto(c, 'location.pathname.startsWith("/pedidos/") && location.pathname', 'Detalhe após checkout');
     const id = caminho.split('/').at(-1);
@@ -705,6 +713,13 @@ export async function validarJornada({ abrir, waitFor, checkpoint, call, cliente
         const pedidoTema = await novoPedido();
         await c.ir('/pedidos/' + pedidoTema);
         await pronto(c, `document.querySelector('app-store-layout')?.dataset.theme === '${tema}'`, tema);
+        await tem(c, 'Copiar chave PIX');
+        for (const width of [375, 1280]) {
+          await largura(c, width);
+          assert.ok(await c.ev('document.documentElement.scrollWidth <= innerWidth'));
+          assert.ok(await c.ev("!!document.querySelector('app-comprovante-pix input[type=file]')"));
+        }
+        await largura(c, indice % 2 ? 1280 : 375);
         const arquivo = await escolher('envio-' + tema + '.png', `hsl(${indice * 51} 70% 45%)`);
         await clicar(c, 'Enviar comprovante', painel + ' button');
         await tem(c, 'Comprovante enviado — aguardando conferência');

@@ -49,6 +49,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         await context.SaveChangesAsync();
         context.ChangeTracker.Clear();
         // Retorna ao esquema da versão anterior para exercitar o pedido sem snapshot ao migrar.
+        await context.ConfiguracoesPixManual.ExecuteDeleteAsync();
         await context.Database.MigrateAsync("20261125044134_AdicionarEmailComercial");
         await context.Database.MigrateAsync();
 
@@ -181,7 +182,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         var autor = await CriarAdministradorPagamentoAsync(verificacao);
         var a = ConfiguracaoPixManual.Criar(TipoChavePixManual.Email, "primeira@example.test", "Loja", null);
         var b = ConfiguracaoPixManual.Criar(TipoChavePixManual.Email, "segunda@example.test", "Loja", null);
-        Assert.Equal(StatusSalvarPix.Sucesso, (await pix.SalvarAsync(a, 0, autor, Guid.NewGuid(), true, default)).Status);
+        Assert.Equal(StatusSalvarPix.Sucesso, (await pix.SalvarAsync(a, 1, autor, Guid.NewGuid(), true, default)).Status);
 
         var itens = new[] { new ItemCompraInput(variante.ProdutoId, variante.Id, 1) };
         var chave = Guid.NewGuid();
@@ -192,7 +193,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         Task<ResultadoSalvarPix> atualizar;
         try
         {
-            atualizar = pix.SalvarAsync(b, 1, autor, Guid.NewGuid(), true, default);
+            atualizar = pix.SalvarAsync(b, 2, autor, Guid.NewGuid(), true, default);
             // Outra conexão confirma que a alteração não pode tomar o lock exclusivo enquanto o
             // pedido e o snapshot estão gravados, mas a transação de checkout ainda não terminou.
             await using var sondagem = banco.CreateVerificationContext();
@@ -210,11 +211,11 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         var consulta = await pix.ConsultarPedidoAsync(criado.Id, anterior.ClienteId, default);
         Assert.Equal("primeira@example.test", consulta!.Dados!.ChavePix);
         Assert.False(consulta.Legado);
-        Assert.Equal(1L, await verificacao.Set<SnapshotPixPedido>().Where(s => s.PedidoId == criado.Id)
+        Assert.Equal(2L, await verificacao.Set<SnapshotPixPedido>().Where(s => s.PedidoId == criado.Id)
             .Select(s => s.Revisao).SingleAsync());
-        var noMomentoSemPix = await pix.ConsultarPedidoAsync(anterior.Id, anterior.ClienteId, default);
-        Assert.Null(noMomentoSemPix!.Dados);
-        Assert.False(noMomentoSemPix.Legado);
+        var primeiroSnapshot = await pix.ConsultarPedidoAsync(anterior.Id, anterior.ClienteId, default);
+        Assert.Equal("pix@example.test", primeiroSnapshot!.Dados?.ChavePix);
+        Assert.False(primeiroSnapshot.Legado);
 
         await using var falho = AbrirContexto(new PausaSnapshotPix(falhar: true));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -235,6 +236,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         await using var banco = await SqlServerTestDatabase.CreateAsync();
         await using var db = banco.CreateVerificationContext();
         var (pedido, _) = await CriarPedidoParaPagamentoAsync(db);
+        await db.ConfiguracoesPixManual.ExecuteDeleteAsync();
         await db.Database.MigrateAsync("20261125044134_AdicionarEmailComercial");
         await db.Database.ExecuteSqlRawAsync("""
             INSERT INTO [ConfiguracoesPixManual] ([Id], [TipoChave], [ChavePix], [NomeRecebedor], [InstrucoesAdicionais])
@@ -252,6 +254,39 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         Assert.True(legado!.Legado);
         Assert.Equal(pedido.TotalCentavos, legado.ValorCentavos);
         Assert.Equal(pedido.PrazoPagamentoEmUtc, legado.PrazoPagamentoEmUtc);
+        Assert.Single(await db.ReservasProdutoAcabado.ToListAsync());
+    }
+
+    [SqlServerIntegrationFact]
+    public async Task ApiPix_RetiradaBloqueiaAusenciaEDadosInvalidosERepeticaoPreservaPedido()
+    {
+        await using var banco = await SqlServerTestDatabase.CreateAsync(semPix: true);
+        await using var db = banco.CreateVerificationContext();
+        var cliente = await CriarClienteCompraAsync(db);
+        var (produto, variante, _) = await CriarProdutoCompravelAsync(db);
+        var data = DateOnly.FromDateTime((await LerUtcSqlAsync(db)).UtcDateTime);
+        await EntrarAsync(db, variante.Id, 2, validade: data.AddDays(10));
+        var comando = new CriarPedidoCompraInput(cliente, Guid.NewGuid(), [new(produto.Id, variante.Id, 1)]);
+        var checkout = Compra(db);
+        Assert.Equal(CriarPedidoCompraStatus.PixIndisponivel, (await checkout.ExecuteAsync(comando)).Status);
+
+        db.ConfiguracoesPixManual.Add(ConfiguracaoPixManual.Criar(TipoChavePixManual.Email,
+            "pix@example.test", "Loja de teste", null));
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlRawAsync("UPDATE [ConfiguracoesPixManual] SET [ChavePix] = N'invalid'");
+        Assert.Equal(CriarPedidoCompraStatus.PixIndisponivel, (await checkout.ExecuteAsync(comando)).Status);
+        Assert.Empty(await db.Pedidos.ToListAsync());
+        Assert.Empty(await db.Set<SnapshotPixPedido>().ToListAsync());
+        Assert.Empty(await db.ReservasProdutoAcabado.ToListAsync());
+
+        await db.Database.ExecuteSqlRawAsync("UPDATE [ConfiguracoesPixManual] SET [ChavePix] = N'pix@example.test'");
+        var criado = await checkout.ExecuteAsync(comando);
+        Assert.Equal(CriarPedidoCompraStatus.Sucesso, criado.Status);
+        await db.ConfiguracoesPixManual.ExecuteDeleteAsync();
+        var repetido = await checkout.ExecuteAsync(comando);
+        Assert.True(repetido.Repetida);
+        Assert.Equal(criado.Pedido!.Id, repetido.Pedido!.Id);
+        Assert.Single(await db.Pedidos.ToListAsync());
         Assert.Single(await db.ReservasProdutoAcabado.ToListAsync());
     }
 

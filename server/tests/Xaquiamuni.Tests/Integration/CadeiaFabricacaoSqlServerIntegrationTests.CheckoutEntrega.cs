@@ -292,6 +292,11 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
         ofertaId = cotacaoPromocional.GetProperty("id").GetString()!;
         var chave = Guid.NewGuid();
         var payload = new { itens, ofertaEntregaId = ofertaId };
+        await db.ConfiguracoesPixManual.ExecuteDeleteAsync();
+        using (var semPix = await cliente.EnviarAsync("/api/pedidos", payload, chave))
+            await ConferirErroPostalAsync(semPix, 409, "pix_indisponivel");
+        Assert.Empty(await db.Pedidos.ToListAsync());
+        Assert.Empty(await db.ReservasProdutoAcabado.ToListAsync());
         using var configurarPix = new HttpRequestMessage(HttpMethod.Put, "/api/admin/configuracoes/pix-manual")
         {
             Content = JsonContent.Create(new SalvarPixManualRequest("Email", "loja@example.com", "Loja teste", null, 0, true)),

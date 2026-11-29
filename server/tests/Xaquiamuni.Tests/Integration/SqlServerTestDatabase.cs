@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xaquiamuni.Aplicacao.Autenticacao;
 using Xaquiamuni.Aplicacao.Cadastro;
+using Xaquiamuni.Dominio.Entidades;
 using Xaquiamuni.Infraestrutura;
 using Xaquiamuni.Infraestrutura.Identidade;
 using Xaquiamuni.Infraestrutura.Persistencia;
@@ -56,7 +57,8 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
         bool failOutboxEnqueue = false,
         string? targetMigration = null,
         IDataProtectionProvider? dataProtectionProvider = null,
-        IInterceptor? dbContextInterceptor = null)
+        IInterceptor? dbContextInterceptor = null,
+        bool semPix = false)
     {
         var databaseName = $"{AlvoSqlE2E.Prefixo}{Guid.NewGuid():N}";
         var masterConnectionString = new SqlConnectionStringBuilder
@@ -87,7 +89,7 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
                 failOutboxEnqueue,
                 targetMigration,
                 dataProtectionProvider,
-                dbContextInterceptor).ConfigureAwait(false);
+                dbContextInterceptor, semPix).ConfigureAwait(false);
             return database;
         }
         catch
@@ -168,7 +170,7 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
         bool failOutboxEnqueue,
         string? targetMigration,
         IDataProtectionProvider? dataProtectionProvider,
-        IInterceptor? dbContextInterceptor)
+        IInterceptor? dbContextInterceptor, bool semPix)
     {
         var encryptionKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
         var fingerprintKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
@@ -243,6 +245,12 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
         if (targetMigration is null)
         {
             await dbContext.Database.MigrateAsync().ConfigureAwait(false);
+            if (!semPix)
+            {
+                dbContext.ConfiguracoesPixManual.Add(ConfiguracaoPixManual.Criar(
+                    TipoChavePixManual.Email, "pix@example.test", "Loja de teste", null));
+                await dbContext.SaveChangesAsync().ConfigureAwait(false);
+            }
         }
         else
         {
