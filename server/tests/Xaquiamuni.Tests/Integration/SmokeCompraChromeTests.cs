@@ -85,10 +85,54 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
         var inexistente = Path.Combine(Path.GetTempPath(), "angular-ausente-" + Guid.NewGuid().ToString("N"));
         await Assert.ThrowsAnyAsync<Exception>(async () =>
         {
-            await using var ambiente = await AmbienteDemonstracao.CriarAsync(inexistente, inventario);
+            await using var ambiente = await AmbienteDemonstracao.CriarAsync(inexistente, comDadosExemplo: false, inventario);
         });
         Assert.Equal(inventario, await AmbienteDemonstracao.InventarioAsync());
         Assert.Equal(antes, Directory.GetDirectories(Path.GetTempPath(), "xaquiamuni-demo-*").Order().ToArray());
+    }
+
+    [ChromeCompraFact]
+    [Trait("Category", "SqlServerIntegration")]
+    public async Task DemonstracaoLimpaAbreSemCadastrosEPermitePrimeiraCompra()
+    {
+        var inventario = await AmbienteDemonstracao.InventarioAsync();
+        var angular = DemonstracaoLocal.CaminhoAngular();
+        string temporario;
+        await using (var demo = await AmbienteDemonstracao.CriarAsync(angular, comDadosExemplo: false, inventario))
+        {
+            temporario = demo.Temporario;
+            Assert.Null(demo.Exemplo);
+            await DemonstracaoLocal.VerificarDisponibilidadeAsync(demo.Host, angular, CancellationToken.None);
+            Assert.Null(await demo.ProximaConfirmacaoAsync(CancellationToken.None));
+            Assert.Null(await demo.ProximaRecuperacaoAsync(CancellationToken.None));
+            await using (var escopo = demo.Host.Services.CreateAsyncScope())
+            {
+                var db = escopo.ServiceProvider.GetRequiredService<XaquiamuniDbContext>();
+                Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+                Assert.Equal(demo.Admin.Id, (await db.Users.SingleAsync()).Id);
+                Assert.Equal(new[] { XaquiamuniRoles.Administrador, XaquiamuniRoles.Cliente },
+                    await db.Roles.OrderBy(r => r.Name).Select(r => r.Name).ToArrayAsync());
+                Assert.Single(await db.UserRoles.ToListAsync());
+                var tabelasTecnicas = new[] { "AspNetUsers", "AspNetRoles", "AspNetUserRoles" };
+                var tabelasVazias = db.Model.GetEntityTypes().Select(t => t.GetTableName())
+                    .OfType<string>().Distinct().Except(tabelasTecnicas);
+                foreach (var tabela in tabelasVazias)
+                {
+                    // O identificador vem apenas do modelo EF e a conexão pertence à sessão.
+                    var sql = $"SELECT COUNT(*) AS [Value] FROM [{tabela.Replace("]", "]]")}]";
+                    Assert.True(await db.Database.SqlQueryRaw<int>(sql).SingleAsync() == 0, tabela);
+                }
+                output.WriteLine($"{tabelasVazias.Count()} tabelas mapeadas vazias, 1 ADMIN e 2 papéis.");
+            }
+            var script = Path.Combine(EncontrarRepositorio(), "server", "tests", "Xaquiamuni.Tests", "Integration", "chrome-compra-smoke.mjs");
+            await RodarChromeAsync(script, new
+            {
+                origin = demo.Host.Origin, pinSpki = demo.Host.PinSpki, chromePath = DemonstracaoLocal.CaminhoChrome(),
+                profile = Path.Combine(temporario, "chrome-validacao"), admin = demo.Admin, demonstracaoLimpa = true,
+            }, fluxo: null, demo: demo);
+        }
+        Assert.False(Directory.Exists(temporario));
+        Assert.Equal(inventario, await AmbienteDemonstracao.InventarioAsync());
     }
 
     private async Task ExecutarDemonstracaoAsync(bool cnpj)
@@ -97,7 +141,7 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
         string conexaoMaster;
         string temporario;
         Uri endereco;
-        await using (var demo = await AmbienteDemonstracao.CriarAsync(DemonstracaoLocal.CaminhoAngular()))
+        await using (var demo = await AmbienteDemonstracao.CriarAsync(DemonstracaoLocal.CaminhoAngular(), comDadosExemplo: true))
         {
             nomeBanco = demo.NomeBanco;
             conexaoMaster = new SqlConnectionStringBuilder(demo.ConexaoIsolada) { InitialCatalog = "master" }.ConnectionString;
@@ -119,12 +163,13 @@ public sealed partial class SmokeCompraChromeTests(ITestOutputHelper output)
             }
             var script = Path.Combine(EncontrarRepositorio(), "server", "tests", "Xaquiamuni.Tests", "Integration", "chrome-compra-smoke.mjs");
             var outroCliente = await demo.Host.CriarContaAsync(XaquiamuniRoles.Cliente);
+            var exemplo = Assert.IsType<AmbienteDemonstracao.DadosExemplo>(demo.Exemplo);
             await RodarChromeAsync(script, new
             {
                 origin = demo.Host.Origin, pinSpki = demo.Host.PinSpki, chromePath = DemonstracaoLocal.CaminhoChrome(),
-                profile = Path.Combine(temporario, "chrome-validacao"), cliente = demo.Cliente, admin = demo.Admin,
-                demonstracao = true, pixCnpj = cnpj, seed = cnpj ? demo.ProdutoPrincipal : null, produtoDemo = demo.ProdutoPrincipal, outroCliente,
-            }, cnpj ? demo.Jornada : null, demo);
+                profile = Path.Combine(temporario, "chrome-validacao"), cliente = exemplo.Cliente, admin = demo.Admin,
+                demonstracao = true, pixCnpj = cnpj, seed = cnpj ? exemplo.ProdutoPrincipal : null, produtoDemo = exemplo.ProdutoPrincipal, outroCliente,
+            }, cnpj ? exemplo.Jornada : null, demo);
         }
 
         Assert.False(Directory.Exists(temporario));

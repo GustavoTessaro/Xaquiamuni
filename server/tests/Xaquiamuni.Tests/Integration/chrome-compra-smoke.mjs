@@ -208,6 +208,176 @@ try {
     })()`);
     assert.deepEqual(resultados, [400, 200, 400, 204, 200, true]);
   }
+  async function cadastrarClienteDemonstracao() {
+    const email = 'demo-' + crypto.randomUUID() + '@example.test';
+    const senha = 'E2e!' + crypto.randomUUID() + 'a1';
+    const novo = await abrir('/cadastro');
+    const registrado = await novo.ev(`(() => {
+      const senha = ${JSON.stringify(senha)};
+      const campos = {
+        nomeCompleto: 'Cliente sintético', cpf: '52998224725', telefone: '11912345678',
+        email: ${JSON.stringify(email)}, senha, confirmacaoSenha: senha,
+        cep: ${JSON.stringify(dados.pixCnpj ? '95000000' : '95200000')}, uf: 'RS', cidade: 'Caxias do Sul', bairro: 'Bairro de teste',
+        logradouro: 'Rua de teste', numero: '100',
+      };
+      for (const [nome, valor] of Object.entries(campos)) {
+        const campo = document.querySelector('[formControlName="' + nome + '"]');
+        if (!campo) return false;
+        campo.value = valor;
+        campo.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      return true;
+    })()`);
+    assert.equal(registrado, true);
+    if (!dados.pixCnpj) {
+      await novo.ev("document.querySelector('app-consulta-cep button').click()");
+      await waitFor(() => novo.ev("document.querySelector('#cidade').value === 'Vacaria' && document.querySelector('#numero').value === '100'"),
+        'Preenchimento assistido do cadastro');
+    }
+    await novo.ev("document.querySelector('form button[type=submit]').click()");
+    await waitFor(() => novo.ev("document.querySelector('main')?.textContent.includes('Cadastro realizado com sucesso')"),
+      'Cadastro Angular da demonstração');
+    const link = new URL(await checkpoint('email'));
+    assert.equal(link.origin, origin);
+    await novo.ir(link.pathname + link.search + link.hash);
+    await waitFor(() => novo.ev("document.querySelector('main')?.textContent.includes('E-mail confirmado')"),
+      'Confirmação pelo e-mail capturado localmente');
+    return { navegador: novo, email, senha };
+  }
+
+  if (dados.demonstracaoLimpa) {
+    await login(a, admin, '/api/admin/auth');
+    for (const rota of ['/admin', '/admin/categorias', '/admin/produtos', '/admin/fornecedores',
+      '/admin/estoque/insumos', '/admin/compras', '/admin/receitas', '/admin/producao',
+      '/admin/estoque/produtos-acabados', '/admin/pedidos', '/admin/cotacoes-correios',
+      '/admin/financeiro', '/admin/agenda', '/admin/promocoes', '/admin/promocoes-frete',
+      '/admin/configuracoes/atendimento', '/admin/configuracoes/pix-manual', '/admin/configuracoes/contato']) {
+      await a.ir(rota);
+      await waitFor(() => a.ev("!!document.querySelector('main h1') && !document.querySelector('main [aria-busy=true]')"), rota);
+      assert.ok(await a.ev("!document.querySelector('main [role=alert]')"), rota);
+    }
+    await c.ir('/produtos');
+    await waitFor(() => c.ev("!!document.querySelector('#catalog-title')"), 'Catálogo vazio');
+    assert.deepEqual(await c.ev("fetch('/api/catalogo/categorias').then(r => r.json())"), []);
+
+    const requisitar = (navegador, rota, metodo = 'GET', corpo) => navegador.ev(
+      '(async ([rota, method, corpo]) => {' +
+      "const headers = { 'Content-Type': 'application/json' };" +
+      "if (method !== 'GET') {" +
+      "headers['X-XSRF-TOKEN'] = (await fetch('/api/auth/csrf').then(r => r.json())).requestToken;" +
+      "headers['Idempotency-Key'] = crypto.randomUUID(); }" +
+      "const r = await fetch(rota, { method, headers, body: JSON.stringify(corpo ?? undefined) });" +
+      "return [r.status, await r.json().catch(() => null)]; })(" + JSON.stringify([rota, metodo, corpo]) + ')');
+    const atendimento = '/api/admin/loja/atendimento';
+    const [statusAtendimento, inicial] = await requisitar(a, atendimento);
+    assert.equal(statusAtendimento, 200);
+    assert.deepEqual([inicial.revisao, inicial.retiradaHabilitada, inicial.entregaPropriaHabilitada], [0, true, false]);
+    const retirada = { revisao: 0, retiradaHabilitada: true, entregaPropriaHabilitada: false,
+      correiosHabilitados: false, enderecoRetirada: 'Balcão da sessão de teste' };
+    assert.equal((await requisitar(a, atendimento + '/modalidades', 'PUT', { ...retirada, retiradaHabilitada: false }))[0], 409);
+    assert.equal((await requisitar(a, atendimento + '/modalidades', 'PUT', retirada))[0], 200);
+    assert.equal((await requisitar(a, atendimento + '/cidades', 'POST', {
+      codigoIbge: '4322509', nome: 'Vacaria', uf: 'RS', tarifaCentavos: '1250', ativa: true,
+    }))[0], 201);
+    const revisao = async () => (await requisitar(a, atendimento))[1].revisao;
+    assert.equal((await requisitar(a, atendimento + '/modalidades', 'PUT', {
+      ...retirada, entregaPropriaHabilitada: true, revisao: await revisao(),
+    }))[0], 200);
+    assert.equal((await requisitar(a, atendimento + '/correios-manual', 'PUT', {
+      habilitada: true, validadeHoras: 48, revisao: await revisao(),
+    }))[0], 200);
+    assert.equal((await requisitar(a, '/api/admin/configuracoes/pix-manual', 'PUT', {
+      revisao: 0, tipoChave: 'Email', chavePix: 'primeiro-pix@example.invalid', nomeRecebedor: 'Loja sintética',
+    }))[0], 200);
+
+    await a.ir('/admin/categorias');
+    const clicar = async rotulo => {
+      const botao = "[...document.querySelectorAll('main button')].find(b => !b.disabled && b.textContent.trim() === "
+        + JSON.stringify(rotulo) + ')';
+      await waitFor(() => a.ev('!!(' + botao + ')'), rotulo);
+      await a.ev('(' + botao + ').click()');
+    };
+    await clicar('Nova categoria');
+    await waitFor(() => a.ev("!!document.querySelector('#category-name')"), 'Campo da primeira categoria');
+    await a.ev("const campo = document.querySelector('#category-name'); campo.value = 'Primeira categoria';"
+      + "campo.dispatchEvent(new Event('input', { bubbles: true }));");
+    await clicar('Salvar categoria');
+    await waitFor(() => a.ev("document.querySelector('main')?.textContent.includes('Categoria criada com sucesso.')"),
+      'Primeira categoria criada pelo painel');
+    const [, categorias] = await requisitar(a, '/api/admin/categorias');
+    assert.equal(categorias.length, 1);
+    const [categoria] = categorias;
+    const [statusProduto, produto] = await requisitar(a, '/api/admin/produtos', 'POST', {
+      nome: 'Primeiro produto', categoriaId: categoria.id, simples: true,
+      variantePadrao: { identificacao: null, unidadeVenda: 'UN', precoVenda: 19 },
+    });
+    assert.equal(statusProduto, 201);
+    const rotaProduto = '/api/admin/produtos/' + produto.id;
+    const imagem = await a.ev('(async rota => {' +
+      "const { requestToken } = await fetch('/api/auth/csrf').then(r => r.json());" +
+      "const canvas = document.createElement('canvas'); canvas.width = canvas.height = 96;" +
+      "const form = new FormData(); form.append('arquivo', await new Promise(r => canvas.toBlob(r, 'image/png')), 'produto.png');" +
+      "return (await fetch(rota + '/imagens', { method: 'POST', headers: { 'X-XSRF-TOKEN': requestToken }, body: form })).status;" +
+      '})(' + JSON.stringify(rotaProduto) + ')');
+    assert.equal(imagem, 201);
+    const variante = produto.variantes.find(v => v.padrao).id;
+    assert.equal((await requisitar(a, '/api/admin/estoque/produtos-acabados/variantes/' + variante + '/entradas', 'POST', {
+      tipo: 'EntradaManual', quantidade: 2, condicaoDestino: 'Vendavel', semControleValidade: true, motivo: 'Primeiro estoque',
+    }))[0], 201);
+    assert.equal((await requisitar(a, rotaProduto + '/publicacao', 'PATCH', { publicado: true }))[0], 200);
+    await c.ir('/produtos/' + produto.id);
+    await waitFor(() => c.ev("document.querySelector('#product-name')?.textContent.includes('Primeiro produto')"
+      + " && [...document.images].some(i => i.src.includes('/conteudo') && i.naturalWidth > 0)"), 'Primeiro produto na vitrine');
+    const { navegador, email, senha } = await cadastrarClienteDemonstracao();
+    assert.equal((await requisitar(navegador, '/api/auth/login', 'POST', { email, senha }))[0], 204);
+    const [statusPedido, pedido] = await requisitar(navegador, '/api/pedidos', 'POST', {
+      itens: [{ produtoId: produto.id, produtoVarianteId: variante, quantidade: 1, precoAceitoCentavos: '1900' }],
+    });
+    assert.equal(statusPedido, 201);
+    const [statusPix, pix] = await requisitar(navegador, '/api/pedidos/' + pedido.id + '/pagamento');
+    assert.deepEqual([statusPix, pix.situacao, pix.valorCentavos], [200, 'disponivel', '1900']);
+
+    const [statusFornecedor, fornecedor] = await requisitar(a, '/api/admin/fornecedores', 'POST', { nome: 'Primeiro fornecedor' });
+    assert.equal(statusFornecedor, 201);
+    const [statusInsumo, material] = await requisitar(a, '/api/admin/insumos', 'POST', {
+      nome: 'Primeiro insumo', tipo: 'MateriaPrima', unidadeBase: 'Grama', controlaLote: false, validadeObrigatoria: false,
+    });
+    assert.equal(statusInsumo, 201);
+    const insumoId = material.resumo.insumoId;
+    assert.equal((await requisitar(a, '/api/admin/compras-materias-primas', 'POST', {
+      fornecedorId: fornecedor.id, dataCompra: '2026-11-20',
+      linhas: [{ kit: null, quantidade: 1, valorTotal: 12, componentes: [
+        { insumoId, apresentacaoId: null, quantidade: 1, snapshotId: null },
+      ] }],
+    }))[0], 201);
+    assert.equal((await requisitar(a, '/api/admin/insumos/' + insumoId + '/entradas', 'POST', {
+      tipo: 'EstoqueInicial', quantidadeOriginal: 2, unidadeOriginal: 'Grama', custoTotal: 10,
+    }))[0], 201);
+    const [statusReceita, receita] = await requisitar(a, '/api/admin/receitas', 'POST', {
+      produtoVarianteId: variante, nome: 'Primeira receita', rendimento: 1,
+      itens: [{ insumoId, quantidade: '1', unidadeBase: 'Grama' }],
+    });
+    assert.equal(statusReceita, 201);
+    const [statusOrdem, ordem] = await requisitar(a, '/api/admin/producao', 'POST', {
+      receitaId: receita.resumo.id, receitaVersaoId: receita.atual.id, quantidade: 1,
+    });
+    assert.equal(statusOrdem, 201);
+    const rotaOrdem = '/api/admin/producao/' + ordem.ordemId;
+    const [, ordemAberta] = await requisitar(a, rotaOrdem);
+    assert.equal((await requisitar(a, rotaOrdem + '/concluir', 'POST', {
+      versao: ordemAberta.resumo.versaoOrdem, quantidadeProduzida: 1, semControleValidade: true,
+      consumos: [{ insumoId, unidadeBase: 'Grama', quantidade: '1' }],
+    }))[0], 200);
+    const [, contato] = await requisitar(a, atendimento + '/contato');
+    assert.equal((await requisitar(a, atendimento + '/contato/email', 'PUT', {
+      endereco: 'contato@example.invalid', habilitado: true, revisao: contato.revisao,
+    }))[0], 200);
+    assert.equal((await requisitar(a, '/api/admin/promocoes', 'POST', {
+      configuracao: { produtoId: produto.id, tipo: 'Percentual', escopo: 'TodasVariantes', valor: '1000' },
+    }))[0], 201);
+    assert.equal(externos, 0);
+    console.log('Modo limpo: estados vazios, configuração inicial, cadastro confirmado e primeiro pedido.');
+  } else {
   await login(c, cliente, '/api/auth');
   assert.equal(await a.ev('fetch("/api/admin/auth/me").then(r => r.status)'), 401);
   await login(a, admin, '/api/admin/auth');
@@ -1960,37 +2130,7 @@ try {
     await waitFor(() => a.ev("document.querySelector('main h1')?.textContent.trim() === 'Pedidos'"), 'Painel administrativo');
     assert.equal(await a.ev(`fetch('/api/admin/configuracoes/pix-manual').then(async r =>
       r.ok && (await r.json()).pix.instrucoesAdicionais.includes('Não faça transferências.'))`), true);
-    const novo = await abrir('/cadastro');
-    const registrado = await novo.ev(`(() => {
-      const senha = 'E2e!' + crypto.randomUUID() + 'a1';
-      const campos = {
-        nomeCompleto: 'Cliente sintético', cpf: '52998224725', telefone: '11912345678',
-        email: 'demo-' + crypto.randomUUID() + '@example.test', senha, confirmacaoSenha: senha,
-        cep: ${JSON.stringify(dados.pixCnpj ? '95000000' : '95200000')}, uf: 'RS', cidade: 'Caxias do Sul', bairro: 'Bairro de teste',
-        logradouro: 'Rua de teste', numero: '100',
-      };
-      for (const [nome, valor] of Object.entries(campos)) {
-        const campo = document.querySelector('[formControlName="' + nome + '"]');
-        if (!campo) return false;
-        campo.value = valor;
-        campo.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      return true;
-    })()`);
-    assert.equal(registrado, true);
-    if (!dados.pixCnpj) {
-      await novo.ev("document.querySelector('app-consulta-cep button').click()");
-      await waitFor(() => novo.ev("document.querySelector('#cidade').value === 'Vacaria' && document.querySelector('#numero').value === '100'"),
-        'Preenchimento assistido do cadastro');
-    }
-    await novo.ev("document.querySelector('form button[type=submit]').click()");
-    await waitFor(() => novo.ev("document.querySelector('main')?.textContent.includes('Cadastro realizado com sucesso')"),
-      'Cadastro Angular da demonstração');
-    const link = new URL(await checkpoint('email'));
-    assert.equal(link.origin, origin);
-    await novo.ir(link.pathname + link.search + link.hash);
-    await waitFor(() => novo.ev("document.querySelector('main')?.textContent.includes('E-mail confirmado')"),
-      'Confirmação pelo e-mail capturado localmente');
+    await cadastrarClienteDemonstracao();
     if (!dados.pixCnpj) {
       await c.ir('/minha-conta');
       await waitFor(() => c.ev("!!document.querySelector('button[aria-label=\"Editar endereço padrão\"]')"), 'Minha conta');
@@ -2157,6 +2297,7 @@ try {
   assert.equal(await a.ev('fetch("/api/admin/auth/me").then(r => r.status)'), 200);
   assert.equal(externos, 0);
   console.log('Chrome: Angular, HTTPS/WebCrypto/localStorage, CLIENTE/ADMIN, cookies isolados, CSRF, leituras 200 e acesso administrativo 403; zero chamadas externas.');
+  }
   }
 } catch (erro) {
   console.error(erro.message);

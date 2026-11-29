@@ -32,19 +32,22 @@ public static class DemonstracaoLocal
         Console.CancelKeyPress += cancelarConsole;
         try
         {
-            if (args.Length != 6 || !Guid.TryParseExact(args[1], "N", out _) ||
+            if (args.Length != 7 || args[6] is not ("limpo" or "exemplo") ||
+                !Guid.TryParseExact(args[1], "N", out _) ||
                 !Path.IsPathFullyQualified(args[0]) || !File.Exists(Path.Combine(args[0], "index.html")))
                 throw new FalhaRecursoDemonstracao("Inicie pelo script Iniciar-Demonstracao.ps1.");
             var chrome = CaminhoChrome();
             if (!File.Exists(chrome))
                 throw new InvalidOperationException("Chrome não encontrado. Ajuste XAQUIAMUNI_CHROME.");
             var angular = args[0];
+            var comDadosExemplo = args[6] == "exemplo";
             var inventario = await AmbienteDemonstracao.InventarioAsync();
             Console.WriteLine($"SQL inicial ({inventario.Length}): {string.Join(", ", inventario)}");
-            await using var ambiente = await AmbienteDemonstracao.CriarAsync(angular, inventario);
+            await using var ambiente = await AmbienteDemonstracao.CriarAsync(angular, comDadosExemplo, inventario);
             await VerificarDisponibilidadeAsync(ambiente.Host, angular, cancelar.Token);
             cancelar.Token.ThrowIfCancellationRequested();
             Console.WriteLine($"Sessão {args[1]} · início {args[2]}");
+            Console.WriteLine(comDadosExemplo ? "Modo: com dados de exemplo." : "Modo: limpo.");
             Console.WriteLine($"Git: {args[3]} · {args[4]} · alterações locais: {args[5]}");
             Console.WriteLine($"API: {ambiente.Host.Services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().EnvironmentName} · módulo {typeof(Program).Module.ModuleVersionId}");
             Console.WriteLine($"Angular: {angular} · index SHA-256 {Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(angular, "index.html"), cancelar.Token)))}");
@@ -52,10 +55,13 @@ public static class DemonstracaoLocal
             Console.WriteLine($"ADMIN: {ambiente.Host.Origin}/admin/login");
             Console.WriteLine($"SQL Server isolado: {ambiente.NomeBanco} · imagens: {Path.Combine(ambiente.Temporario, "imagens")}");
             Console.WriteLine($"CEP simulado aceito: {AmbienteDemonstracao.Cep} · Vacaria/RS · Rua da Demonstração, 100, Bairro de Teste.");
-            Console.WriteLine("Retirada, entrega própria fictícia e cotação postal manual estão habilitadas. Há cadastros para testar exclusões permitidas e bloqueadas.");
-            Console.WriteLine("PIX fictício com confirmação manual. E-mails em memória. Workers de e-mail e expiração desabilitados. Nenhum envio, pagamento ou postagem real.");
-            Console.WriteLine("Copiar para a área de transferência: 1 e-mail ADMIN, 2 senha ADMIN,");
-            Console.WriteLine("3 e-mail CLIENTE, 4 senha CLIENTE, 5 confirmação local, 6 limpar.");
+            Console.WriteLine(comDadosExemplo
+                ? "Retirada, entrega própria fictícia, cotação postal manual e PIX fictício estão configurados. Há cadastros para testar exclusões."
+                : "Cadastre a loja pelo painel ADMIN. Para experimentar uma compra, cadastre também um cliente na vitrine.");
+            Console.WriteLine("E-mails em memória. Workers de e-mail e expiração desabilitados. Nenhum envio, pagamento ou postagem real.");
+            Console.WriteLine("Copiar para a área de transferência: 1 e-mail ADMIN, 2 senha ADMIN.");
+            if (comDadosExemplo) Console.WriteLine("3 e-mail CLIENTE, 4 senha CLIENTE.");
+            Console.WriteLine("5 copiar o próximo link local de confirmação de e-mail, 6 limpar.");
             Console.WriteLine("7 copiar o próximo link local de recuperação de senha.");
             Console.WriteLine("Depois de colar, pressione 6. Para encerrar, pressione Q ou Ctrl+C.");
 
@@ -198,8 +204,8 @@ public static class DemonstracaoLocal
                 {
                     '1' => ambiente.Admin.Email,
                     '2' => ambiente.Admin.Senha,
-                    '3' => ambiente.Cliente.Email,
-                    '4' => ambiente.Cliente.Senha,
+                    '3' => ambiente.Exemplo?.Cliente.Email,
+                    '4' => ambiente.Exemplo?.Cliente.Senha,
                     '5' => await ambiente.ProximaConfirmacaoAsync(token),
                     '6' => "",
                     '7' => await ambiente.ProximaRecuperacaoAsync(token),
@@ -238,8 +244,8 @@ public static class DemonstracaoLocal
 }
 
 internal sealed class AmbienteDemonstracao(
-    SqlServerTestDatabase banco, HostE2ECompra host, string temporario, ContaE2E admin, ContaE2E cliente,
-    string[]? inventarioInicial) : IAsyncDisposable
+    SqlServerTestDatabase banco, HostE2ECompra host, string temporario, ContaE2E admin,
+    string[] inventarioInicial) : IAsyncDisposable
 {
     private const string Prefixo = "xaquiamuni-demo-";
     internal const string Cep = "95200000";
@@ -247,14 +253,16 @@ internal sealed class AmbienteDemonstracao(
     internal HostE2ECompra Host { get; } = host;
     internal string Temporario { get; } = temporario;
     internal ContaE2E Admin { get; } = admin;
-    internal ContaE2E Cliente { get; } = cliente;
     internal string NomeBanco => banco.NomeBanco;
     internal string ConexaoIsolada => banco.ConexaoIsolada;
-    internal required JornadaCompraE2E Jornada { get; init; }
-    internal required object ProdutoPrincipal { get; init; }
+    internal DadosExemplo? Exemplo { get; init; }
 
-    internal static async Task<AmbienteDemonstracao> CriarAsync(string angular, string[]? inventarioInicial = null)
+    internal sealed record DadosExemplo(ContaE2E Cliente, JornadaCompraE2E Jornada, object ProdutoPrincipal);
+
+    internal static async Task<AmbienteDemonstracao> CriarAsync(string angular, bool comDadosExemplo,
+        string[]? inventarioInicial = null)
     {
+        inventarioInicial ??= await InventarioAsync();
         var temporario = Directory.CreateTempSubdirectory(Prefixo).FullName;
         SqlServerTestDatabase? banco = null;
         HostE2ECompra? host = null;
@@ -270,38 +278,12 @@ internal sealed class AmbienteDemonstracao(
                     ["88500000"] = new("4209300", "Lages", "SC")
                 }, cepsIndisponiveis: ["99999998"]);
             var admin = await host.CriarContaAsync(XaquiamuniRoles.Administrador);
-            var cliente = await host.CriarContaAsync(XaquiamuniRoles.Cliente);
-            var dados = new JornadaCompraE2E(host, new RelogioJornadaCompra(), admin.Id, cliente.Email);
-            var produtoPrincipal = await dados.SemearAsync("Sabonete demonstração", "Sabonetes demonstração");
-            await new JornadaCompraE2E(host, new RelogioJornadaCompra(), admin.Id, cliente.Email)
-                .SemearAsync("Vela demonstração", "Velas demonstração", comVariante: true);
-
             await using var scope = host.Services.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<XaquiamuniDbContext>();
-            db.ClienteEnderecos.Add(ClienteEndereco.Criar(Guid.NewGuid(), cliente.Id, Cep, "RS", "Vacaria",
-                "Bairro de Teste", "Rua da Demonstração", "100", null, true));
-            db.Produtos.Add(Produto.CriarSimples("Produto livre para exclusão", null,
-                Categoria.Criar("Cadastros de teste", null, 0), "UN", 10m));
-            db.Categorias.Add(Categoria.Criar("Categoria vazia para exclusão", null, 0));
-            await db.SaveChangesAsync();
-            var atendimento = scope.ServiceProvider.GetRequiredService<IConfiguracoesAtendimento>();
-            var token = CancellationToken.None;
-            ExigirSucesso(await atendimento.SalvarCidadeAsync(null, new(Ibge, "Vacaria", "RS", 1250, true),
-                admin.Id, Guid.NewGuid(), token));
-            ExigirSucesso(await atendimento.AtualizarModalidadesAsync(
-                new(true, true, false, "Balcão fictício da demonstração", "Apresente o número do pedido.", 0),
-                admin.Id, Guid.NewGuid(), token));
-            var configuracao = await atendimento.ConsultarAsync(token);
-            ExigirSucesso(await atendimento.AtualizarCorreiosManualAsync(new(true, 48, configuracao.Revisao),
-                admin.Id, Guid.NewGuid(), token));
-            scope.ServiceProvider.GetRequiredService<IOptions<EmailConfirmationEmailOptions>>().Value.PublicFrontendBaseUrl = host.Origin;
-            var pix = ConfiguracaoPixManual.Criar(TipoChavePixManual.Email, "pix-demonstracao@example.invalid",
-                "Xaquiamuni Demonstração", "SIMULAÇÃO PARA O TCC. Não faça transferências.");
-            await scope.ServiceProvider.GetRequiredService<IPagamentoPixManual>().SalvarAsync(pix, 0, admin.Id, Guid.NewGuid(), true, CancellationToken.None);
-            return new AmbienteDemonstracao(banco, host, temporario, admin, cliente, inventarioInicial)
+            var services = scope.ServiceProvider;
+            services.GetRequiredService<IOptions<EmailConfirmationEmailOptions>>().Value.PublicFrontendBaseUrl = host.Origin;
+            return new AmbienteDemonstracao(banco, host, temporario, admin, inventarioInicial)
             {
-                Jornada = dados,
-                ProdutoPrincipal = produtoPrincipal,
+                Exemplo = comDadosExemplo ? await SemearExemploAsync(host, services, admin) : null,
             };
         }
         catch (Exception inicio)
@@ -310,6 +292,37 @@ internal sealed class AmbienteDemonstracao(
             catch (Exception limpeza) { throw new AggregateException(inicio, limpeza); }
             throw;
         }
+    }
+
+    private static async Task<DadosExemplo> SemearExemploAsync(HostE2ECompra host, IServiceProvider services, ContaE2E admin)
+    {
+        var cliente = await host.CriarContaAsync(XaquiamuniRoles.Cliente);
+        var dados = new JornadaCompraE2E(host, new RelogioJornadaCompra(), admin.Id, cliente.Email);
+        var produtoPrincipal = await dados.SemearAsync("Sabonete demonstração", "Sabonetes demonstração");
+        await new JornadaCompraE2E(host, new RelogioJornadaCompra(), admin.Id, cliente.Email)
+            .SemearAsync("Vela demonstração", "Velas demonstração", comVariante: true);
+
+        var db = services.GetRequiredService<XaquiamuniDbContext>();
+        db.ClienteEnderecos.Add(ClienteEndereco.Criar(Guid.NewGuid(), cliente.Id, Cep, "RS", "Vacaria",
+            "Bairro de Teste", "Rua da Demonstração", "100", null, true));
+        db.Produtos.Add(Produto.CriarSimples("Produto livre para exclusão", null,
+            Categoria.Criar("Cadastros de teste", null, 0), "UN", 10m));
+        db.Categorias.Add(Categoria.Criar("Categoria vazia para exclusão", null, 0));
+        await db.SaveChangesAsync();
+        var atendimento = services.GetRequiredService<IConfiguracoesAtendimento>();
+        var token = CancellationToken.None;
+        ExigirSucesso(await atendimento.SalvarCidadeAsync(null, new(Ibge, "Vacaria", "RS", 1250, true),
+            admin.Id, Guid.NewGuid(), token));
+        ExigirSucesso(await atendimento.AtualizarModalidadesAsync(
+            new(true, true, false, "Balcão fictício da demonstração", "Apresente o número do pedido.", 0),
+            admin.Id, Guid.NewGuid(), token));
+        var configuracao = await atendimento.ConsultarAsync(token);
+        ExigirSucesso(await atendimento.AtualizarCorreiosManualAsync(new(true, 48, configuracao.Revisao),
+            admin.Id, Guid.NewGuid(), token));
+        var pix = ConfiguracaoPixManual.Criar(TipoChavePixManual.Email, "pix-demonstracao@example.invalid",
+            "Xaquiamuni Demonstração", "SIMULAÇÃO PARA O TCC. Não faça transferências.");
+        await services.GetRequiredService<IPagamentoPixManual>().SalvarAsync(pix, 0, admin.Id, Guid.NewGuid(), true, token);
+        return new(cliente, dados, produtoPrincipal);
     }
 
     private static void ExigirSucesso(ResultadoAtendimento resultado)

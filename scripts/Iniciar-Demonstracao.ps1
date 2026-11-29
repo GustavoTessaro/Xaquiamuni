@@ -1,3 +1,5 @@
+param([switch]$ComDadosExemplo)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $analyticsAnterior = $env:NG_CLI_ANALYTICS
@@ -21,7 +23,8 @@ try {
     $artefatos = $alvo
     $env:NG_CLI_ANALYTICS = 'false'
     $angular = Join-Path $artefatos 'angular'
-    Write-Host "Compilando demonstracao $sessao..."
+    $modo = if ($ComDadosExemplo) { 'exemplo' } else { 'limpo' }
+    Write-Host "Compilando demonstracao $sessao (modo $modo)..."
     npm.cmd --prefix client run build -- --configuration production --progress=false --output-path $angular
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $browser = Join-Path $angular 'browser'
@@ -35,7 +38,7 @@ try {
     if (-not (Test-Path -LiteralPath $executavel -PathType Leaf)) { throw 'Build .NET incompleto.' }
     $headAtual = git rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or $headAtual -ne $head) { throw 'HEAD mudou durante a compilacao.' }
-    dotnet $executavel $browser $sessao $inicio $branch $head $alteracoes
+    dotnet $executavel $browser $sessao $inicio $branch $head $alteracoes $modo
     $resultado = $LASTEXITCODE
     $preservarArtefatos = $resultado -eq 2
     exit $resultado
