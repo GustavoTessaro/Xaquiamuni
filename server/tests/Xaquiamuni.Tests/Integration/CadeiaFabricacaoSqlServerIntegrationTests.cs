@@ -555,10 +555,11 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
             }
         }
 
-        public async Task<HttpResponseMessage> EnviarAsync(string url, object corpo, Guid? chave = null, Guid? versao = null)
+        public async Task<HttpResponseMessage> EnviarAsync(string url, object corpo, Guid? chave = null, Guid? versao = null,
+            HttpMethod? metodo = null)
         {
             var csrf = await Http.GetFromJsonAsync<JsonElement>("/api/auth/csrf");
-            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(corpo) };
+            using var request = new HttpRequestMessage(metodo ?? HttpMethod.Post, url) { Content = JsonContent.Create(corpo) };
             request.Headers.Add("X-XSRF-TOKEN", csrf.GetProperty("requestToken").GetString());
             if (chave.HasValue) request.Headers.Add("Idempotency-Key", chave.Value.ToString("D"));
             if (versao.HasValue) request.Headers.IfMatch.ParseAdd($"\"{versao.Value:D}\"");

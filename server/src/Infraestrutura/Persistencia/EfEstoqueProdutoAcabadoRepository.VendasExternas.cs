@@ -194,8 +194,8 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
             agora = await _dbContext.ObterAgoraReservasUtcAsync(ct);
             var antes = Capturar(venda);
             var anterior = venda.Versao;
-            if (input.Tipo is not (null or "RegistroIncorreto" or "VendaReal"))
-                throw new ArgumentException("Informe o tipo de cancelamento.");
+            if (input.Tipo is not ("RegistroIncorreto" or "VendaReal"))
+                throw new InvalidOperationException("Informe se o registro estava incorreto ou se uma venda real foi cancelada.");
             if (input.Tipo == "VendaReal" && !input.RetornoFisicoConfirmado)
                 throw new InvalidOperationException("Confirme que os produtos nao sairam ou retornaram em condicoes de revenda.");
             if (venda.RecebidoCentavos > 0 && input.Tipo != "VendaReal")

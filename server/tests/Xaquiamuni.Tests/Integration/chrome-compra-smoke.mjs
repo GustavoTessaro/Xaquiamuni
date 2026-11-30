@@ -1896,10 +1896,12 @@ try {
     const concorrente = await a.ev(`(async rota => {
       const { resumo, comprador, descricaoCanal, vencimento, itens } = await fetch(rota).then(r => r.json());
       const { requestToken } = await fetch('/api/auth/csrf').then(r => r.json());
+      const prazo = new Date(resumo.dataVenda + 'T00:00:00Z');
+      prazo.setUTCDate(prazo.getUTCDate() + 11);
       return (await fetch(rota, { method:'PATCH', headers:{
         'If-Match':'"' + resumo.versao + '"', 'Idempotency-Key':crypto.randomUUID(),
         'Content-Type':'application/json', 'X-XSRF-TOKEN':requestToken
-      }, body:JSON.stringify({ dataVenda:resumo.dataVenda,canal:resumo.canal,descricaoCanal,comprador,vencimento:'2026-12-01',
+      }, body:JSON.stringify({ dataVenda:resumo.dataVenda,canal:resumo.canal,descricaoCanal,comprador,vencimento:prazo.toISOString().slice(0,10),
         motivo:'Conferência concorrente',itens:itens.map(({id,precoUnitarioCentavos,descontoCentavos})=>({id,precoUnitarioCentavos,descontoCentavos})) }) })).status;
     })(${JSON.stringify(apiVenda)})`);
     assert.equal(concorrente, 200);
@@ -2245,8 +2247,34 @@ try {
     await acaoVenda('Confirmar recebimento');
     await waitFor(() => a.ev("document.querySelector('main')?.textContent.includes('Operação confirmada.') && !document.querySelector('[name=valorPosterior]')"),
       'Novo recebimento confirmado');
-    for (const width of [375,1280]) {
+    const matrizVenda = [['light', 375], ['light', 1280], ['dark', 375], ['dark', 1280]];
+    const aplicarMatrizVenda = async (tema, width) => {
+      await a.ev(`if (document.querySelector('.admin-shell').dataset.adminTheme !== ${JSON.stringify(tema)})
+        document.querySelector('.admin-theme-toggle').click()`);
+      await waitFor(() => a.ev(`document.querySelector('.admin-shell').dataset.adminTheme === ${JSON.stringify(tema)}`),
+        'Tema administrativo ' + tema);
       await call('Emulation.setDeviceMetricsOverride', {width,height:900,mobile:false,deviceScaleFactor:1}, a.sessionId);
+    };
+    for (const [index, [tema, width]] of matrizVenda.entries()) {
+      await aplicarMatrizVenda(tema, width);
+      await acaoVenda('Consultar histórico');
+      await waitFor(() => a.ev("document.querySelector('main')?.textContent.includes('Recebimento invalidado')"),
+        'Histórico financeiro na matriz visual');
+      for (const operacao of ['Corrigir recebimento', 'Invalidar registro incorreto']) {
+        await acaoVenda(operacao);
+        await waitFor(() => a.ev("!!document.querySelector('[name=motivoFinanceiro]')"), operacao);
+        assert.equal(await a.ev(`(() => {
+          const campo = document.querySelector('[name=motivoFinanceiro]');
+          return campo.labels.length > 0 && campo.form.querySelector('[type=submit]').disabled &&
+            document.documentElement.scrollWidth <= innerWidth;
+        })()`), true);
+        await acaoVenda('Voltar sem salvar');
+      }
+      await acaoVenda('Cancelar venda');
+      await waitFor(() => a.ev("!!document.querySelector('[name=tipoCancelamento]')"), 'Classificação do cancelamento');
+      await preencherConta({ tipoCancelamento: 'VendaReal' });
+      await waitFor(() => a.ev("!!document.querySelector('[name=retornoFisico]')"), 'Confirmação física na matriz visual');
+      assert.equal(await a.ev("document.querySelector('[name=retornoFisico]').form.querySelector('[type=submit]').disabled"), true);
       await acaoVenda('Editar venda');
       await waitFor(() => a.ev(`(() => {
         const campo = document.querySelector('input[name^=editarPreco-]:enabled');
@@ -2261,20 +2289,31 @@ try {
         return { preco:p.value.replace(/\u00a0/g, ' '), foco:document.activeElement===p, largura:document.documentElement.scrollWidth<=innerWidth };
       })()`);
       assert.deepEqual(estadoCampo, { preco:'R$ 4,00', foco:true, largura:true });
-      if(width===375) {
+      await call('Input.dispatchKeyEvent', { type:'keyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9 }, a.sessionId);
+      await call('Input.dispatchKeyEvent', { type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9 }, a.sessionId);
+      assert.match(await a.ev("document.activeElement?.getAttribute('name') ?? ''"), /^editarDesconto-/);
+      console.log('Venda externa: edição com máscara, teclado e largura em tema ' + tema + ' a ' + width + ' px.');
+      if (index < 3) {
         await acaoVenda('Voltar sem salvar');
-        await a.ev("document.querySelector('.admin-theme-toggle').click()");
       }
     }
     await preencherConta({ editarMotivo: 'Valor de venda corrigido' });
     await a.ev("document.querySelector('[name=confirmaObrigacaoEdicao]').click(); document.querySelector('[name=confirmarEdicao]').click()");
     await acaoVenda('Salvar correção');
     await saldoDevolver('1,00');
-    await a.ir('/admin/financeiro?secao=contas');
-    await acaoVenda('Consultar devoluções pendentes');
-    await waitFor(() => a.ev(`!!document.querySelector('app-admin-devolucoes-pendentes a[href="${telaVendaComRecebimento}"]')`),
-      'Venda encontrada no financeiro por obrigação pendente');
-    await a.ir(telaVendaComRecebimento);
+    for (const [tema, width] of matrizVenda) {
+      await aplicarMatrizVenda(tema, width);
+      await a.ir('/admin/financeiro?secao=contas');
+      await acaoVenda('Consultar devoluções pendentes');
+      const linkVenda = `document.querySelector('app-admin-devolucoes-pendentes a[href="${telaVendaComRecebimento}"]')`;
+      await waitFor(() => a.ev(`!!(${linkVenda})`), 'Venda encontrada no financeiro por obrigação pendente');
+      assert.equal(await a.ev('document.documentElement.scrollWidth <= innerWidth'), true);
+      await a.ev(`(${linkVenda}).click()`);
+      await acaoVenda('Registrar devolução');
+      await waitFor(() => a.ev("!!document.querySelector('[name=confirmadoFinanceiro]')"), 'Formulário de devolução');
+      assert.equal(await a.ev("document.querySelector('[name=confirmadoFinanceiro]').form.querySelector('[type=submit]').disabled && document.documentElement.scrollWidth <= innerWidth"), true);
+      await acaoVenda('Voltar sem salvar');
+    }
     await acaoVenda('Registrar devolução');
     await preencherFinanceiroVenda('50', 'Primeira parte devolvida');
     await saldoDevolver('0,50');

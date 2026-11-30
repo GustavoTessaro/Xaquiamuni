@@ -82,7 +82,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         await using var banco = await SqlServerTestDatabase.CreateAsync(dbContextInterceptor: relogio);
         await using var db = banco.CreateVerificationContext();
         var (produto, variante, _) = await CriarProdutoCompravelAsync(db);
-        await EntrarAsync(db, variante.Id, 2);
+        await EntrarAsync(db, variante.Id, 2, Hoje.AddMonths(2));
         using var factory = CriarApiPedidos(banco, relogio);
         using var admin = ClienteHttpPedidos(factory, Responsavel, XaquiamuniRoles.Administrador);
         var csrf = await CsrfPedidosAsync(admin);
@@ -115,9 +115,11 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
             "Valor correto da venda", [new(item.Id, 8000, 0)], ConfirmaObrigacao: true);
         await Gravar("", correcao, HttpMethod.Patch);
         await Conferir("2000", "0", 10000, 1);
+        var dataDevolucao = Hoje.AddMonths(1);
+        relogio.Agora = Agora.AddMinutes(1).AddMonths(1);
         using var outraSessao = ClienteHttpPedidos(factory, Responsavel, XaquiamuniRoles.Administrador);
         var csrfOutraSessao = await CsrfPedidosAsync(outraSessao);
-        var primeiroEstorno = new DevolverVendaExternaInput(1000, Hoje, "Pix", "Devolução parcial", true, null, null);
+        var primeiroEstorno = new DevolverVendaExternaInput(1000, dataDevolucao, "Dinheiro", "Devolução parcial", true, null, null);
         var tentativas = await Task.WhenAll(
             EnviarVendaAsync(admin, rota + "/devolucoes", primeiroEstorno, Guid.NewGuid(), csrf, venda.Versao),
             EnviarVendaAsync(outraSessao, rota + "/devolucoes", primeiroEstorno, Guid.NewGuid(), csrfOutraSessao, venda.Versao));
@@ -125,17 +127,55 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         using var devolucaoRecusada = Assert.Single(tentativas, r => r.StatusCode == HttpStatusCode.Conflict);
         venda = (await devolucaoAceita.Content.ReadFromJsonAsync<ResumoVendaExterna>())!;
         await Conferir("1000", "1000", 9000, 1);
-        await Gravar("/devolucoes", new DevolverVendaExternaInput(1000, Hoje, "Pix", "Restante", true, null, null));
+        async Task<MovimentacaoFinanceiraDto> MovimentoNoDia(DateOnly dia) =>
+            Assert.Single((await admin.GetFromJsonAsync<PaginaMovimentacoesFinanceiras>(
+                $"/api/admin/financeiro/movimentacoes?origem=VendaExterna&dataInicial={dia:yyyy-MM-dd}&dataFinal={dia:yyyy-MM-dd}"))!.Itens);
+        var entrada = await MovimentoNoDia(Hoje);
+        var saida = await MovimentoNoDia(dataDevolucao);
+        Assert.Equal(("Entrada", "10000", "Pix"), (entrada.Tipo, entrada.ValorCentavos, entrada.Meio));
+        Assert.Equal(("Saida", "1000", "Dinheiro"), (saida.Tipo, saida.ValorCentavos, saida.Meio));
+        async Task<ResumoFinanceiroDto> ResumoNoDia(DateOnly dia) =>
+            (await admin.GetFromJsonAsync<ResumoFinanceiroDto>(
+                $"/api/admin/financeiro/resumo?dataInicial={dia:yyyy-MM-dd}&dataFinal={dia:yyyy-MM-dd}"))!;
+        var resumoEntrada = await ResumoNoDia(Hoje);
+        var resumoSaida = await ResumoNoDia(dataDevolucao);
+        Assert.Equal(new FluxoFinanceiroDto(Hoje, Hoje, "10000", "0", "10000"), resumoEntrada.FluxoPeriodo);
+        Assert.Equal(new FluxoFinanceiroDto(dataDevolucao, dataDevolucao, "0", "1000", "-1000"), resumoSaida.FluxoPeriodo);
+        Assert.Equal(resumoEntrada.PosicaoAtual, resumoSaida.PosicaoAtual);
+        await Gravar("", correcao with { Itens = [new(item.Id, 8500, 0)], ConfirmaObrigacao = false }, HttpMethod.Patch);
+        await Conferir("500", "1000", 9000, 1);
+        using var aumentoSemConfirmacao = await EnviarVendaAsync(admin, rota, correcao with { ConfirmaObrigacao = false },
+            Guid.NewGuid(), csrf, venda.Versao, HttpMethod.Patch);
+        Assert.Equal(HttpStatusCode.BadRequest, aumentoSemConfirmacao.StatusCode);
+        await Gravar("", correcao, HttpMethod.Patch);
+        await Conferir("1000", "1000", 9000, 1);
+        var recebido = Assert.Single((await Detalhe()).Recebimentos);
+        using var correcaoIncompativel = await EnviarVendaAsync(admin, $"{rota}/recebimentos/{recebido.Id:D}/corrigir",
+            new CorrigirRecebimentoExternoInput(500, Hoje, "Pix", "Valor revisto", true, false),
+            Guid.NewGuid(), csrf, venda.Versao);
+        Assert.Equal(HttpStatusCode.Conflict, correcaoIncompativel.StatusCode);
+        await Gravar($"/recebimentos/{recebido.Id:D}/corrigir",
+            new CorrigirRecebimentoExternoInput(10000, Hoje, "Dinheiro", "Meio conferido", true, false));
+        await Conferir("1000", "1000", 9000, 1);
+        await Gravar("/devolucoes", new DevolverVendaExternaInput(1000, dataDevolucao, "Pix", "Restante", true, null, null));
         await Conferir("0", "2000", 8000, 1);
         using var semRetorno = await EnviarVendaAsync(admin, rota + "/cancelar",
             new CancelarVendaExternaInput("Cancelamento", "VendaReal", false, true), Guid.NewGuid(), csrf, venda.Versao);
         Assert.Equal(HttpStatusCode.Conflict, semRetorno.StatusCode);
         await Gravar("/cancelar", new CancelarVendaExternaInput("Produtos retornaram", "VendaReal", true, true));
         await Conferir("8000", "2000", 8000, 2);
-        await Gravar("/devolucoes", new DevolverVendaExternaInput(8000, Hoje, "Pix", "Restante após retorno", true, null, null));
+        await Gravar("/devolucoes", new DevolverVendaExternaInput(8000, dataDevolucao, "Pix", "Restante após retorno", true, null, null));
         await Conferir("0", "10000", 0, 2);
         Assert.Equal("Cancelada", venda.Situacao);
-        Assert.Single((await Detalhe()).Recebimentos);
+        var recebimentos = (await Detalhe()).Recebimentos;
+        Assert.Equal(recebido.Id, Assert.Single(recebimentos, r => r.Invalidado).Id);
+        Assert.Equal("Dinheiro", Assert.Single(recebimentos, r => !r.Invalidado).Meio);
+        var historico = (await admin.GetFromJsonAsync<PaginaHistoricoVendaExterna>(rota + "/historico"))!.Itens;
+        Assert.Equal(new[] { 8, 7, 6, 5, 4, 3, 2, 1 }, historico.Select(r => r.Numero));
+        Assert.Equal(venda.Versao, historico[0].VersaoResultante);
+        Assert.All(historico.Zip(historico.Skip(1)), par => Assert.Equal(par.Second.VersaoResultante, par.First.VersaoAnterior));
+        Assert.All(historico, r => Assert.Equal((3, 3, TimeSpan.Zero, Responsavel),
+            (r.Antes.Formato, r.Depois.Formato, r.RegistradaEmUtc.Offset, r.AutorId)));
     }
 
     [SqlServerIntegrationFact]
@@ -163,19 +203,34 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         var corrigida = (await repo.CorrigirAsync(criada.Id, edicao, Responsavel, chaveEdicao, criada.Versao, default)).Venda!;
         var cancelavel = (await repo.CriarAsync(NovaVenda([new(produto.Id, alternativa.Id, 1, 1000)]),
             Responsavel, Guid.NewGuid(), default)).Venda!;
-        Assert.Equal(VendaExternaStatus.Sucesso, (await repo.CancelarAsync(cancelavel.Id, new("Registro anterior"),
-            Responsavel, Guid.NewGuid(), default, cancelavel.Versao)).Status);
+        var chaveCancelamento = Guid.NewGuid();
+        var comandoLegado = new CancelarVendaExternaInput("Registro anterior");
+        var cancelamento = await repo.CancelarAsync(cancelavel.Id, comandoLegado with { Tipo = "RegistroIncorreto" },
+            Responsavel, chaveCancelamento, default, cancelavel.Versao);
+        Assert.Equal(VendaExternaStatus.Sucesso, cancelamento.Status);
+        var impressaoLegada = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { id = cancelavel.Id, tipo = "cancelar", input = comandoLegado, versao = cancelavel.Versao })));
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE OperacoesVendaExterna SET Fingerprint = {impressaoLegada} WHERE Chave = {chaveCancelamento}");
         var canceladaAntes = (await repo.ConsultarAsync(cancelavel.Id, default))!;
 
         await db.GetService<IMigrator>().MigrateAsync("20261129063632_RegistrarRevisoesVendaExterna");
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE RevisoesVendaExterna SET Antes = REPLACE(Antes, '"Formato":3', '"Formato":1'),
-                Depois = REPLACE(Depois, '"Formato":3', '"Formato":1')
+            UPDATE RevisoesVendaExterna
+            SET Antes = JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(Antes, '$.Financeiro', NULL),
+                    '$.Recebimentos', NULL), '$.Devolucoes', NULL), '$.Formato', CASE WHEN VendaId = {criada.Id} THEN 1 ELSE 2 END),
+                Depois = JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(Depois, '$.Financeiro', NULL),
+                    '$.Recebimentos', NULL), '$.Devolucoes', NULL), '$.Formato', CASE WHEN VendaId = {criada.Id} THEN 1 ELSE 2 END)
             WHERE VendaId = {criada.Id} OR VendaId = {cancelavel.Id}
             """);
         await db.Database.MigrateAsync();
+        var replayCancelamento = await repo.CancelarAsync(cancelavel.Id, comandoLegado, Responsavel,
+            chaveCancelamento, default, cancelavel.Versao);
+        Assert.Equal(VendaExternaStatus.Repetida, replayCancelamento.Status);
+        Assert.Equal(cancelamento.Venda, replayCancelamento.Venda);
         var historico = Assert.Single((await repo.ConsultarHistoricoAsync(criada.Id, 1, default))!.Itens);
         Assert.Equal(1, historico.Antes.Formato);
+        Assert.Null(historico.Antes.Financeiro);
         Assert.Empty(historico.Movimentos);
         var depois = (await repo.ConsultarAsync(criada.Id, default))!;
         Assert.Equal(original.Baixas, depois.Baixas);
@@ -184,7 +239,10 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         Assert.Equal(corrigida, (await repo.CorrigirAsync(criada.Id, edicao, Responsavel, chaveEdicao, criada.Versao, default)).Venda);
         Assert.Equal(criada, (await repo.CriarAsync(comando, Responsavel, chaveCriacao, default)).Venda);
         Assert.Equal(canceladaAntes.Baixas, (await repo.ConsultarAsync(cancelavel.Id, default))!.Baixas);
-        Assert.Empty(Assert.Single((await repo.ConsultarHistoricoAsync(cancelavel.Id, 1, default))!.Itens).Movimentos);
+        var historicoCancelamento = Assert.Single((await repo.ConsultarHistoricoAsync(cancelavel.Id, 1, default))!.Itens);
+        Assert.Equal(2, historicoCancelamento.Depois.Formato);
+        Assert.Null(historicoCancelamento.Depois.Financeiro);
+        Assert.Empty(historicoCancelamento.Movimentos);
     }
 
     [SqlServerIntegrationFact]
@@ -289,10 +347,63 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         LinhaCorrigidaVendaExternaInput Manter(int qtd, long preco = 1000) => new(item.Id, null, null, qtd, preco, 0);
         await Conferir(0, 2, 2, "10000", 0);
         var primeira = Correcao(Manter(7));
+        var movimentoLegado = detalhe.Baixas[0].MovimentoId;
+        var appendOnly = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE MovimentosProdutoAcabado SET ChaveIdempotencia = 'sem-ordem' WHERE Id = {movimentoLegado}"));
+        Assert.Equal(51008, appendOnly.Number);
         await Editar(primeira, chavePrimeira);
         var resumoPrimeira = atual;
         await Conferir(0, 5, 2, "7000", 1);
         await Editar(Correcao(Manter(9)));
+        await Conferir(0, 3, 2, "9000", 2);
+        var revisoesAntes = (await admin.GetFromJsonAsync<PaginaHistoricoVendaExterna>(url + "/historico"))!.Itens;
+        var primeiraRevisao = revisoesAntes.Single(r => r.Numero == 1).Id;
+        var segundaRevisao = revisoesAntes.Single(r => r.Numero == 2).Id;
+        var retorno = Assert.Single(revisoesAntes.Single(r => r.Id == primeiraRevisao).Movimentos);
+        var estornoGenerico = await Repositorio(db).EstornarAsync(
+            new(retorno.MovimentoId, Responsavel, "Teste de proteção", Guid.NewGuid().ToString("N")));
+        Assert.Equal(OperacaoProdutoAcabadoStatus.ConflitoConcorrencia, estornoGenerico.Status);
+        var duplicada = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT RecomposicoesVendaExterna (MovimentoId, VendaId, ItemId, RevisaoId, BaixaOrigemId,
+                    LoteId, Quantidade, AutorId, RegistradaEmUtc, Ordem)
+                SELECT BaixaOrigemId, VendaId, ItemId, RevisaoId, BaixaOrigemId,
+                    LoteId, Quantidade, AutorId, RegistradaEmUtc, Ordem
+                FROM RecomposicoesVendaExterna WHERE MovimentoId = {retorno.MovimentoId}
+                """));
+        Assert.Contains(duplicada.Number, new[] { 2601, 2627 });
+        await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE RecomposicoesVendaExterna SET RevisaoId = {Guid.NewGuid()}
+                WHERE VendaId = {atual.Id} AND RevisaoId = {primeiraRevisao}
+                """));
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE RecomposicoesVendaExterna SET RevisaoId = {segundaRevisao}
+            WHERE VendaId = {atual.Id} AND RevisaoId = {primeiraRevisao}
+            """));
+        var chaveInconsistente = Guid.NewGuid();
+        using var vinculoInconsistente = await EnviarVendaAsync(admin, url, Correcao(Manter(8)),
+            chaveInconsistente, token, atual.Versao, HttpMethod.Patch);
+        Assert.Equal(HttpStatusCode.Conflict, vinculoInconsistente.StatusCode);
+        Assert.Equal(atual.Versao, (await admin.GetFromJsonAsync<DetalheVendaExterna>(url))!.Resumo.Versao);
+        Assert.Null(await Repositorio(db).ConsultarTentativaAsync(Responsavel, chaveInconsistente, "editar", default));
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE RecomposicoesVendaExterna SET RevisaoId = {primeiraRevisao}
+            WHERE VendaId = {atual.Id} AND RevisaoId = {segundaRevisao}
+            """));
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE RecomposicoesVendaExterna SET Quantidade = 100
+            WHERE VendaId = {atual.Id} AND RevisaoId = {primeiraRevisao}
+            """));
+        using var quantidadeInconsistente = await EnviarVendaAsync(admin, url, Correcao(Manter(8)),
+            Guid.NewGuid(), token, atual.Versao, HttpMethod.Patch);
+        Assert.Equal(HttpStatusCode.Conflict, quantidadeInconsistente.StatusCode);
+        Assert.Equal(atual.Versao, (await admin.GetFromJsonAsync<DetalheVendaExterna>(url))!.Resumo.Versao);
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE RecomposicoesVendaExterna SET Quantidade = 3
+            WHERE VendaId = {atual.Id} AND RevisaoId = {primeiraRevisao}
+            """));
         await Conferir(0, 3, 2, "9000", 2);
         await Editar(Correcao(Manter(4, 900), new(null, produto.Id, alternativa.Id, 1, 1200, 0)));
         await Conferir(0, 8, 1, "4800", 3);
@@ -301,6 +412,12 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
 
         var comAlternativa = (await admin.GetFromJsonAsync<DetalheVendaExterna>(url))!;
         var outro = Assert.Single(comAlternativa.Itens, i => i.VarianteId == alternativa.Id);
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ProdutoVariantes SET Ativa = 0 WHERE Id = {alternativa.Id}");
+        using var inativa = await EnviarVendaAsync(admin, url, Correcao(Manter(4, 900)), Guid.NewGuid(),
+            token, atual.Versao, HttpMethod.Patch);
+        Assert.Equal(HttpStatusCode.Conflict, inativa.StatusCode);
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ProdutoVariantes SET Ativa = 1 WHERE Id = {alternativa.Id}");
+        await Conferir(0, 8, 1, "4800", 3);
         using var falha = await EnviarVendaAsync(admin, url, Correcao(new LinhaCorrigidaVendaExternaInput(outro.Id, null, null, 3, 1200, 0)),
             Guid.NewGuid(), token, atual.Versao, HttpMethod.Patch);
         Assert.Equal(HttpStatusCode.Conflict, falha.StatusCode);
@@ -312,7 +429,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         var reintroduzida = (await admin.GetFromJsonAsync<DetalheVendaExterna>(url))!;
         Assert.NotEqual(item.Id, Assert.Single(reintroduzida.Itens, i => i.VarianteId == variante.Id).Id);
         Assert.Equal(item.Id, Assert.Single(reintroduzida.ItensHistoricos).Id);
-        using var cancelada = await EnviarVendaAsync(admin, url + "/cancelar", new CancelarVendaExternaInput("Registro incorreto"),
+        using var cancelada = await EnviarVendaAsync(admin, url + "/cancelar", new CancelarVendaExternaInput("Registro incorreto", "RegistroIncorreto"),
             Guid.NewGuid(), token, atual.Versao);
         Assert.Equal(HttpStatusCode.OK, cancelada.StatusCode);
         await Conferir(4, 8, 2, "0", 6);
@@ -320,6 +437,73 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         Assert.Equal(tarde.Id, Assert.Single(revisoes.Single(r => r.Numero == 1).Movimentos).LoteId);
         Assert.Equal(tarde.Id, Assert.Single(revisoes.Single(r => r.Numero == 2).Movimentos).LoteId);
         Assert.Equal(15, revisoes.Sum(r => r.Movimentos.Where(m => m.Tipo == "Recomposicao").Sum(m => m.Quantidade)));
+    }
+
+    [SqlServerIntegrationFact]
+    public async Task VendasExternas_RecusaBaixaComLoteDivergenteOuPosicaoAusente()
+    {
+        await using var banco = await SqlServerTestDatabase.CreateAsync();
+        await using var db = banco.CreateVerificationContext();
+        var (produto, variante, alternativa) = await CriarProdutoCompravelAsync(db);
+        var loteOriginal = (await EntrarAsync(db, variante.Id, 5, Hoje.AddDays(8))).Lote!;
+        var outroLote = (await EntrarAsync(db, variante.Id, 3, Hoje.AddDays(11))).Lote!;
+        var repo = Repositorio(db);
+        var venda = (await repo.CriarAsync(NovaVenda([new(produto.Id, variante.Id, 2, 1000)]),
+            Responsavel, Guid.NewGuid(), default)).Venda!;
+        var detalhe = (await repo.ConsultarAsync(venda.Id, default))!;
+        var baixa = Assert.Single(detalhe.Baixas);
+        Assert.Equal(loteOriginal.Id, baixa.LoteId);
+        var chave = Guid.NewGuid();
+        var editar = new CorrigirVendaExternaInput(Hoje, "Feira", null, "Comprador de teste", null,
+            "Conferência de quantidade", null, [new(Assert.Single(detalhe.Itens).Id, null, null, 1, 1000, 0)]);
+        async Task RecusarAsync()
+        {
+            var resposta = await repo.CorrigirAsync(venda.Id, editar, Responsavel, chave, venda.Versao, default);
+            Assert.Equal(VendaExternaStatus.EstoqueInelegivel, resposta.Status);
+            Assert.Equal(venda, (await repo.ConsultarAsync(venda.Id, default))!.Resumo);
+            Assert.Empty((await repo.ConsultarHistoricoAsync(venda.Id, 1, default))!.Itens);
+            Assert.Null(await repo.ConsultarTentativaAsync(Responsavel, chave, "editar", default));
+        }
+
+        var fk = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM MovimentosProdutoAcabado WHERE Id = {baixa.MovimentoId}"));
+        Assert.Equal(547, fk.Number);
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE BaixasVendaExterna SET LoteId = {outroLote.Id} WHERE MovimentoId = {baixa.MovimentoId}"));
+        await RecusarAsync();
+        Assert.Equal(6, await db.SaldosProdutoAcabado.SumAsync(s => s.QuantidadeVendavel));
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE BaixasVendaExterna SET LoteId = {loteOriginal.Id} WHERE MovimentoId = {baixa.MovimentoId}"));
+
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync(
+            $"DELETE FROM SaldosProdutoAcabado WHERE LoteId = {loteOriginal.Id}"));
+        await RecusarAsync();
+        Assert.Equal(3, await db.SaldosProdutoAcabado.SumAsync(s => s.QuantidadeVendavel));
+
+        var movimentosLegados = new List<MovimentoProdutoAcabado>();
+        foreach (var dias in new[] { 15, 20 })
+        {
+            var lote = (await EntrarAsync(db, alternativa.Id, 3, Hoje.AddDays(dias))).Lote!;
+            var saida = await repo.RegistrarOperacaoAsync(Operacao(alternativa.Id, lote.Id, TipoMovimentoProdutoAcabado.SaidaManual, 2));
+            Assert.True(saida.Sucesso, saida.Erro);
+            movimentosLegados.Add(saida.Movimento!);
+        }
+        var varianteLegada = await db.ProdutoVariantes.AsNoTracking().Include(v => v.Produto).SingleAsync(v => v.Id == alternativa.Id);
+        var itemLegado = new ItemVendaExterna(varianteLegada, 4, 1000, 0);
+        var vendaLegada = VendaExterna.Criar(CanalVendaExterna.Feira, null, Hoje, "Comprador de teste", null,
+            [itemLegado], Responsavel, Agora);
+        db.Add(vendaLegada);
+        db.AddRange(movimentosLegados.Select(m => new BaixaVendaExterna(itemLegado.Id, m)));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var correcaoLegada = editar with { ItensCorrigidos = [new(itemLegado.Id, null, null, 3, 1000, 0)] };
+        var ordemInconclusiva = await repo.CorrigirAsync(vendaLegada.Id, correcaoLegada, Responsavel,
+            Guid.NewGuid(), vendaLegada.Versao, default);
+        Assert.Equal(VendaExternaStatus.EstoqueInelegivel, ordemInconclusiva.Status);
+        Assert.Contains("ordem dos lotes", ordemInconclusiva.Erro);
+        Assert.Empty((await repo.ConsultarHistoricoAsync(vendaLegada.Id, 1, default))!.Itens);
+        Assert.Equal(2, await db.SaldosProdutoAcabado.Where(s => s.ProdutoVarianteId == alternativa.Id)
+            .SumAsync(s => s.QuantidadeVendavel));
     }
 
     [SqlServerIntegrationFact]
@@ -344,7 +528,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         Assert.Equal(itemAntes.Id, Assert.Single(preservada.Itens).Id);
         Assert.Equal(baixaAntes.MovimentoId, Assert.Single(preservada.Baixas).MovimentoId);
         Assert.Equal(original, (await repo.CriarAsync(comando, Responsavel, chave, default)).Venda);
-        Assert.Equal(VendaExternaStatus.Sucesso, (await repo.CancelarAsync(original.Id, new("Registro incorreto"),
+        Assert.Equal(VendaExternaStatus.Sucesso, (await repo.CancelarAsync(original.Id, new("Registro incorreto", "RegistroIncorreto"),
             Responsavel, Guid.NewGuid(), default, original.Versao)).Status);
         var revisao = Assert.Single((await repo.ConsultarHistoricoAsync(original.Id, 1, default))!.Itens);
         Assert.Equal(("Cancelamento", "Registrada", "Cancelada"), (revisao.Tipo, revisao.Antes.Situacao, revisao.Depois.Situacao));
@@ -370,7 +554,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
             async Task<VendaExternaResultado> Concorrente() => operacao switch
             {
                 "receber" => await outroRepo.ReceberAsync(venda.Id, new(500, Hoje, "Pix"), Responsavel, Guid.NewGuid(), default, venda.Versao),
-                "cancelar" => await outroRepo.CancelarAsync(venda.Id, new("Registro indevido"), Responsavel, Guid.NewGuid(), default, venda.Versao),
+                "cancelar" => await outroRepo.CancelarAsync(venda.Id, new("Registro indevido", "RegistroIncorreto"), Responsavel, Guid.NewGuid(), default, venda.Versao),
                 _ => await outroRepo.CorrigirAsync(venda.Id, edicao with { Comprador = "Outro" }, Responsavel, Guid.NewGuid(), venda.Versao, default),
             };
             var resultados = await Task.WhenAll(Concorrente(),
@@ -378,7 +562,8 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
             Assert.Single(resultados, r => r.Status == VendaExternaStatus.Sucesso);
             Assert.Single(resultados, r => r.Status == VendaExternaStatus.VersaoDesatualizada);
         }
-        var ultima = (await repo.CriarAsync(NovaVenda([new(produto.Id, variante.Id, 1, 1000)]), Responsavel, Guid.NewGuid(), default)).Venda!;
+        var ultima = (await repo.CriarAsync(NovaVenda([new(produto.Id, variante.Id, 1, 1000)]) with
+            { RecebimentoInicial = new(600, Hoje, "Pix") }, Responsavel, Guid.NewGuid(), default)).Venda!;
         var detalhe = (await repo.ConsultarAsync(ultima.Id, default))!;
         var correcao = new CorrigirVendaExternaInput(Hoje, "Feira", null, "Novo comprador", null, "Teste de rollback",
             [new(Assert.Single(detalhe.Itens).Id, 800, 0)]);
@@ -390,6 +575,79 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         Assert.Null(await repo.ConsultarTentativaAsync(Responsavel, chave, "editar", default));
         Assert.Empty((await repo.ConsultarHistoricoAsync(ultima.Id, 1, default))!.Itens);
         Assert.Equal(detalhe.Resumo, (await repo.ConsultarAsync(ultima.Id, default))!.Resumo);
+        var recebimento = Assert.Single(detalhe.Recebimentos);
+        var chaveFinanceira = Guid.NewGuid();
+        var falhaFinanceira = await repoComFalha.CorrigirRecebimentoAsync(ultima.Id, recebimento.Id,
+            new(700, Hoje, "Pix", "Teste de rollback financeiro", true, false),
+            Responsavel, chaveFinanceira, ultima.Versao, default);
+        Assert.Equal(VendaExternaStatus.Conflito, falhaFinanceira.Status);
+        var preservada = (await repo.ConsultarAsync(ultima.Id, default))!;
+        Assert.Equal(detalhe.Resumo, preservada.Resumo);
+        Assert.Equal(recebimento, Assert.Single(preservada.Recebimentos));
+        Assert.Null(await repo.ConsultarTentativaAsync(Responsavel, chaveFinanceira, "corrigir-rec", default));
+        Assert.Empty((await repo.ConsultarHistoricoAsync(ultima.Id, 1, default))!.Itens);
+    }
+
+    [SqlServerIntegrationFact]
+    public async Task VendasExternas_OperacoesFinanceirasConcorrentesRespeitamVersao()
+    {
+        await using var banco = await SqlServerTestDatabase.CreateAsync();
+        await using var db = banco.CreateVerificationContext();
+        var (produto, variante, _) = await CriarProdutoCompravelAsync(db);
+        await EntrarAsync(db, variante.Id, 10);
+        var repo = Repositorio(db);
+        foreach (var (primeira, segunda) in new[] { ("editar", "corrigir"), ("editar", "devolver"),
+            ("receber", "corrigir"), ("receber", "cancelar"), ("corrigir", "corrigir"),
+            ("corrigir", "devolver"), ("corrigir", "cancelar"), ("devolver", "cancelar") })
+        {
+            var comObrigacao = primeira == "devolver" || segunda == "devolver";
+            var venda = (await repo.CriarAsync(NovaVenda([new(produto.Id, variante.Id, 1, 1000)]) with
+            { RecebimentoInicial = new(comObrigacao ? 1000 : 500, Hoje, "Pix") },
+                Responsavel, Guid.NewGuid(), default)).Venda!;
+            var detalhe = (await repo.ConsultarAsync(venda.Id, default))!;
+            var item = Assert.Single(detalhe.Itens);
+            var recebimento = Assert.Single(detalhe.Recebimentos);
+            var edicao = new CorrigirVendaExternaInput(Hoje, "Feira", null, "Comprador de teste", null,
+                "Correção concorrente", [new(item.Id, comObrigacao ? 800 : 1000, 0)], ConfirmaObrigacao: comObrigacao);
+            if (comObrigacao)
+            {
+                var preparacao = await repo.CorrigirAsync(venda.Id, edicao, Responsavel, Guid.NewGuid(), venda.Versao, default);
+                Assert.Equal(VendaExternaStatus.Sucesso, preparacao.Status);
+                venda = preparacao.Venda!;
+            }
+
+            await using var a = banco.CreateVerificationContext();
+            await using var b = banco.CreateVerificationContext();
+            await a.Database.OpenConnectionAsync();
+            await b.Database.OpenConnectionAsync();
+            var iniciar = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task<VendaExternaResultado> Executar(string tipo, XaquiamuniDbContext contexto, int ajuste)
+            {
+                await iniciar.Task;
+                var concorrente = Repositorio(contexto);
+                var chave = Guid.NewGuid();
+                return tipo switch
+                {
+                    "editar" => await concorrente.CorrigirAsync(venda.Id, edicao with { Comprador = "Nome corrigido" }, Responsavel, chave, venda.Versao, default),
+                    "receber" => await concorrente.ReceberAsync(venda.Id, new(100, Hoje, "Pix"), Responsavel, chave, default, venda.Versao),
+                    "corrigir" => await concorrente.CorrigirRecebimentoAsync(venda.Id, recebimento.Id,
+                        new((comObrigacao ? 1000 : 500) + ajuste, Hoje, "Pix", "Corrigir valor", true, false),
+                        Responsavel, chave, venda.Versao, default),
+                    "devolver" => await concorrente.DevolverAsync(venda.Id,
+                        new(100, Hoje, "Pix", "Devolução efetiva", true, null, null), Responsavel, chave, venda.Versao, default),
+                    "cancelar" => await concorrente.CancelarAsync(venda.Id, new("Retorno confirmado", "VendaReal", true, true),
+                        Responsavel, chave, default, venda.Versao),
+                    _ => throw new InvalidOperationException(tipo)
+                };
+            }
+            var esquerda = Executar(primeira, a, 10);
+            var direita = Executar(segunda, b, 20);
+            iniciar.SetResult();
+            var resultados = await Task.WhenAll(esquerda, direita);
+            var sucesso = Assert.Single(resultados, r => r.Status == VendaExternaStatus.Sucesso);
+            Assert.Single(resultados, r => r.Status == VendaExternaStatus.VersaoDesatualizada);
+            Assert.Equal(sucesso.Venda, (await repo.ConsultarAsync(venda.Id, default))!.Resumo);
+        }
     }
 
     private sealed class FalharRevisaoDepoisDeSalvar : SaveChangesInterceptor
@@ -617,7 +875,10 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         Assert.Equal(VendaExternaStatus.Invalida, (await repo.CriarAsync(comando with { Comprador = null }, Responsavel, Guid.NewGuid(), default)).Status);
         var venda = await repo.CriarAsync(comando, Responsavel, Guid.NewGuid(), default);
         Assert.Equal(VendaExternaStatus.Sucesso, venda.Status);
-        var cancelamento = new CancelarVendaExternaInput("Registro incorreto");
+        var legado = await repo.CancelarAsync(venda.Venda!.Id, new CancelarVendaExternaInput("Registro incorreto"),
+            Responsavel, Guid.NewGuid(), default, venda.Venda.Versao);
+        Assert.Equal(VendaExternaStatus.Conflito, legado.Status);
+        var cancelamento = new CancelarVendaExternaInput("Registro incorreto", "RegistroIncorreto");
         var chave = Guid.NewGuid();
         Assert.Equal(VendaExternaStatus.Sucesso, (await repo.CancelarAsync(venda.Venda!.Id, cancelamento, Responsavel, chave, default, venda.Venda.Versao)).Status);
         Assert.Equal(VendaExternaStatus.Repetida, (await repo.CancelarAsync(venda.Venda.Id, cancelamento, Responsavel, chave, default, venda.Venda.Versao)).Status);
@@ -659,6 +920,59 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         Assert.Equal(reservas == 1 ? CriarPedidoCompraStatus.Sucesso : CriarPedidoCompraStatus.SaldoInsuficiente, compra.Result.Status);
         Assert.Equal(vendas, await seed.Set<BaixaVendaExterna>().CountAsync());
         Assert.Equal(reservas, await seed.SaldosProdutoAcabado.SumAsync(s => s.QuantidadeVendavel));
+    }
+
+    [SqlServerIntegrationFact]
+    public async Task VendasExternas_EdicaoDisputaSaldoComOutraVendaCheckoutEMovimentacao()
+    {
+        await using var banco = await SqlServerTestDatabase.CreateAsync();
+        await using var db = banco.CreateVerificationContext();
+        var cliente = await CriarClienteCompraAsync(db);
+        var (produto, variante, _) = await CriarProdutoCompravelAsync(db);
+        var entrada = NovaVenda([new(produto.Id, variante.Id, 1, 1000)]);
+        var repo = Repositorio(db);
+        foreach (var concorrente in new[] { "venda", "checkout", "estoque" })
+        {
+            var lote = (await EntrarAsync(db, variante.Id, 2)).Lote!;
+            var venda = (await repo.CriarAsync(entrada, Responsavel, Guid.NewGuid(), default)).Venda!;
+            var item = Assert.Single((await repo.ConsultarAsync(venda.Id, default))!.Itens);
+            var correcao = new CorrigirVendaExternaInput(Hoje, "Feira", null, "Comprador de teste", null,
+                "Quantidade conferida", null, [new(item.Id, null, null, 2, 1000, 0)]);
+
+            await using var a = banco.CreateVerificationContext();
+            await using var b = banco.CreateVerificationContext();
+            await a.Database.OpenConnectionAsync();
+            await b.Database.OpenConnectionAsync();
+            var largada = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task<bool> DisputarAsync()
+            {
+                await largada.Task;
+                var outro = Repositorio(b);
+                return concorrente switch
+                {
+                    "venda" => (await outro.CriarAsync(entrada, Responsavel, Guid.NewGuid(), default)).Status == VendaExternaStatus.Sucesso,
+                    "checkout" => (await Compra(b).ExecuteAsync(new(cliente, Guid.NewGuid(), [new(produto.Id, variante.Id, 1)]))).Status == CriarPedidoCompraStatus.Sucesso,
+                    "estoque" => (await outro.RegistrarOperacaoAsync(Operacao(variante.Id, lote.Id,
+                        TipoMovimentoProdutoAcabado.SaidaManual, 1))).Sucesso,
+                    _ => throw new InvalidOperationException(concorrente)
+                };
+            }
+            async Task<VendaExternaResultado> EditarAsync()
+            {
+                await largada.Task;
+                return await Repositorio(a).CorrigirAsync(venda.Id, correcao, Responsavel, Guid.NewGuid(), venda.Versao, default);
+            }
+            var edicao = EditarAsync();
+            var disputa = DisputarAsync();
+            largada.SetResult();
+            await Task.WhenAll(edicao, disputa);
+            var concorrenteVenceu = await disputa;
+            Assert.Equal(concorrenteVenceu ? VendaExternaStatus.EstoqueInelegivel : VendaExternaStatus.Sucesso, (await edicao).Status);
+            var posicao = await db.SaldosProdutoAcabado.AsNoTracking().SingleAsync(s => s.LoteId == lote.Id);
+            var saldoReservado = await db.ReservasProdutoAcabado.Where(r => r.LoteId == lote.Id).SumAsync(r => r.Quantidade);
+            Assert.Equal(saldoReservado, posicao.QuantidadeVendavel);
+            Assert.Equal(concorrenteVenceu && concorrente == "checkout" ? 1 : 0, saldoReservado);
+        }
     }
 
     private static CriarVendaExternaInput NovaVenda(IReadOnlyList<ItemVendaExternaInput> itens) =>

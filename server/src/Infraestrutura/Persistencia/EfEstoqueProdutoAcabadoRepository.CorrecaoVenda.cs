@@ -69,7 +69,7 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository
                 if (!variantes.TryGetValue(id, out var variante) || !variante.Ativa)
                     throw new ImpedimentoEstoqueVenda($"O produto {linha.Item.NomeProduto} está inativo para esta correção.");
                 var baixas = await AplicarSaidaFefoAsync(variante, acrescimo, autor, "Correção de venda externa",
-                    agora, fingerprint, ordem => $"venda-revisao:{revisao:N}:{linha.Item.Id:N}:{ordem}", ct);
+                    agora, fingerprint, ordem => ChaveBaixaRevisada(revisao, linha.Item.Id, ordem), ct);
                 if (baixas is null)
                     throw new ImpedimentoEstoqueVenda($"Não há unidades livres suficientes para {linha.Item.NomeProduto} — {linha.Item.NomeVariante}.");
                 _dbContext.MovimentosProdutoAcabado.AddRange(baixas);
@@ -83,12 +83,33 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository
 
     private async Task<EstoqueVenda> CarregarBaixasVendaAsync(VendaExterna venda, CancellationToken ct)
     {
-        var ids = venda.Itens.Select(i => i.Id).ToArray();
+        var variantesPorItem = venda.Itens.ToDictionary(i => i.Id, i => i.VarianteId);
+        var ids = variantesPorItem.Keys.ToArray();
         var baixas = await _dbContext.Set<BaixaVendaExterna>().Where(b => ids.Contains(b.ItemId)).ToListAsync(ct);
+        var origens = baixas.ToDictionary(b => b.MovimentoId);
+        var idsBaixas = origens.Keys.ToArray();
         var recomposicoes = await _dbContext.Set<RecomposicaoVendaExterna>().AsNoTracking()
-            .Where(r => r.VendaId == venda.Id).ToListAsync(ct);
+            .Where(r => r.VendaId == venda.Id || idsBaixas.Contains(r.BaixaOrigemId)).ToListAsync(ct);
         var revisoes = await _dbContext.Set<RevisaoVendaExterna>().Where(r => r.VendaId == venda.Id)
             .ToDictionaryAsync(r => r.Id, r => r.Numero, ct);
+        const string origemInconsistente = "Não é possível confirmar a origem das movimentações desta venda.";
+        if (baixas.Any(b => b.RevisaoId is { } revisao && !revisoes.ContainsKey(revisao))
+            || recomposicoes.Any(r => r.VendaId != venda.Id || !revisoes.ContainsKey(r.RevisaoId)
+                || !origens.TryGetValue(r.BaixaOrigemId, out var baixa)
+                || r.ItemId != baixa.ItemId || r.LoteId != baixa.LoteId))
+            throw new ImpedimentoEstoqueVenda(origemInconsistente);
+        var idsRetornos = recomposicoes.Select(r => r.MovimentoId).ToArray();
+        var movimentosRetorno = await _dbContext.MovimentosProdutoAcabado.AsNoTracking()
+            .Where(m => idsRetornos.Contains(m.Id))
+            .Select(m => new { m.Id, m.LoteId, m.ProdutoVarianteId, m.Quantidade, m.CondicaoDestino, m.ChaveIdempotencia })
+            .ToDictionaryAsync(m => m.Id, ct);
+        if (recomposicoes.Any(r => !movimentosRetorno.TryGetValue(r.MovimentoId, out var movimento)
+                || movimento.ChaveIdempotencia != ChaveRecomposicao(r.RevisaoId, r.BaixaOrigemId)
+                || movimento.LoteId != r.LoteId || movimento.ProdutoVarianteId != variantesPorItem[r.ItemId]
+                || movimento.Quantidade != r.Quantidade || movimento.CondicaoDestino != CondicaoEstoqueProdutoAcabado.Vendavel)
+            || recomposicoes.GroupBy(r => r.BaixaOrigemId)
+                .Any(grupo => grupo.Sum(r => (long)r.Quantidade) > origens[grupo.Key].Quantidade))
+            throw new ImpedimentoEstoqueVenda(origemInconsistente);
         var movimentosProprios = baixas.Select(b => b.MovimentoId)
             .Concat(recomposicoes.Select(r => r.MovimentoId)).ToHashSet();
         return new(baixas, recomposicoes, revisoes, movimentosProprios);
@@ -143,7 +164,7 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository
                 var historico = movimentos.Where(m => m.LoteId == baixa.LoteId).ToArray();
                 if (lote is null || saldo is null || !lote.EstaValidoEm(_calendario.ObterDataEm(agora)) ||
                     original is null || original.LoteId != baixa.LoteId || original.Quantidade != baixa.Quantidade ||
-                    original.Tipo != TipoMovimentoProdutoAcabado.SaidaManual ||
+                    original.Tipo != TipoMovimentoProdutoAcabado.SaidaManual || !BaixaCorrespondeAoMovimento(baixa, original) ||
                     original.CondicaoOrigem != CondicaoEstoqueProdutoAcabado.Vendavel || original.ReservaProdutoAcabadoId.HasValue ||
                     dados.Retornos.Any(r => !registros.TryGetValue(r.MovimentoId, out var m)
                         || m.LoteId != baixa.LoteId || m.Quantidade != r.Quantidade ||
@@ -152,7 +173,7 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository
                     throw Impedimento();
 
                 var devolver = Math.Min(restantes, dados.Liquida);
-                var chave = $"recompor-venda:{revisao:N}:{baixa.MovimentoId:N}";
+                var chave = ChaveRecomposicao(revisao, baixa.MovimentoId);
                 var integral = cancelar && devolver == baixa.Quantidade;
                 var movimento = integral
                     ? saldo.Estornar(lote, original, historico, autor, "Cancelamento de venda externa", agora, chave, fingerprint)
@@ -167,6 +188,16 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository
         }
         if (restantes != 0) throw Impedimento();
     }
+
+    private static string ChaveRecomposicao(Guid revisao, Guid baixa) => $"recompor-venda:{revisao:N}:{baixa:N}";
+
+    private static string ChaveBaixaRevisada(Guid revisao, Guid item, int ordem) => $"venda-revisao:{revisao:N}:{item:N}:{ordem}";
+
+    private static bool BaixaCorrespondeAoMovimento(BaixaVendaExterna baixa, MovimentoProdutoAcabado movimento) =>
+        baixa.RevisaoId is { } revisao
+            ? baixa.Ordem is { } ordem && movimento.ChaveIdempotencia == ChaveBaixaRevisada(revisao, baixa.ItemId, ordem)
+            : !movimento.ChaveIdempotencia.StartsWith("venda:", StringComparison.Ordinal)
+                || movimento.ChaveIdempotencia.StartsWith($"venda:{baixa.ItemId:N}:", StringComparison.Ordinal);
 
     private static int? OrdemDaBaixa(BaixaVendaExterna baixa, MovimentoProdutoAcabado? movimento)
     {
