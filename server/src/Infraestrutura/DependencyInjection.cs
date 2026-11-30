@@ -196,22 +196,7 @@ public static class DependencyInjection
         services.AddScoped<CadastroClienteInputValidator>();
         services.AddScoped<ICadastrarCliente, CadastrarCliente>();
 
-        var identityBuilder = services
-            .AddIdentityCore<XaquiamuniUser>(options =>
-            {
-                options.User.RequireUniqueEmail = true;
-                options.Password.RequiredLength = 12;
-                options.Password.RequireDigit = true;
-                options.Password.RequireLowercase = true;
-                options.Password.RequireUppercase = true;
-                options.Password.RequireNonAlphanumeric = true;
-                options.Lockout.MaxFailedAccessAttempts = 5;
-                options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
-                options.Lockout.AllowedForNewUsers = true;
-            })
-            .AddRoles<IdentityRole<Guid>>()
-            .AddEntityFrameworkStores<XaquiamuniDbContext>()
-            .AddSignInManager();
+        var identityBuilder = services.AddXaquiamuniIdentityStores().AddSignInManager();
 
         identityBuilder
             .AddDefaultTokenProviders()

@@ -25,6 +25,77 @@ public sealed class AdminAuthSqlServerIntegrationTests
     private const string TestPassword = "Admin Test Password 987!";
 
     [SqlServerIntegrationFact]
+    public async Task BootstrapAdminUsaApiComCsrfConfirmacaoERecuperacao()
+    {
+        await using var banco = await SqlServerTestDatabase.CreateAsync(semPix: true);
+        await using var services = BootstrapAdminSqlServerIntegrationTests.Servicos(banco).BuildServiceProvider();
+        var email = BootstrapAdminSqlServerIntegrationTests.Email;
+        var entradas = new Queue<string>([email, banco.NomeBanco]);
+        await using (var scope = services.CreateAsyncScope())
+        using (var saida = new StringWriter())
+        {
+            var ferramenta = scope.ServiceProvider.GetRequiredService<Xaquiamuni.BootstrapAdmin.Provisionamento>();
+            Assert.Equal(0, await Xaquiamuni.BootstrapAdmin.ConsoleBootstrap.OperarAsync(ferramenta, false, saida,
+                entradas.Dequeue, _ => TestPassword, default));
+            Assert.Contains("\"resultado\":\"criado\"", saida.ToString());
+            Assert.DoesNotContain(TestPassword, saida.ToString());
+        }
+
+        using var factory = CreateFactory(banco);
+        using var client = CreateClient(factory);
+        using var semCsrf = await client.PostAsJsonAsync(AdminAuthEndpoints.LoginEndpoint,
+            new AdminLoginRequest { Email = email, Senha = TestPassword });
+        Assert.Equal(HttpStatusCode.BadRequest, semCsrf.StatusCode);
+        using var senhaErrada = await LoginAdminAsync(client, email, "Incorreta 123!");
+        Assert.Equal(HttpStatusCode.Unauthorized, senhaErrada.StatusCode);
+        using var login = await LoginAdminAsync(client, email, TestPassword);
+        Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
+        using var admin = await client.GetAsync(AdminAuthEndpoints.MeEndpoint);
+        Assert.Equal(HttpStatusCode.OK, admin.StatusCode);
+        using var cliente = await client.GetAsync(AuthEndpoints.MeEndpoint);
+        Assert.Equal(HttpStatusCode.Forbidden, cliente.StatusCode);
+        using var logout = await LoginAsync(client, AdminAuthEndpoints.LogoutEndpoint, new { });
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        using var aposLogout = await client.GetAsync(AdminAuthEndpoints.MeEndpoint);
+        Assert.Equal(HttpStatusCode.Unauthorized, aposLogout.StatusCode);
+
+        using var reenvio = await LoginAsync(client, AuthEndpoints.ResendConfirmationEmailEndpoint, new { email });
+        Assert.Equal(HttpStatusCode.Accepted, reenvio.StatusCode);
+        await using (var db = banco.CreateVerificationContext())
+            Assert.Single(await db.EmailOutboxMessages.ToListAsync());
+
+        string confirmacao;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var manager = scope.ServiceProvider.GetRequiredService<UserManager<XaquiamuniUser>>();
+            var user = Assert.IsType<XaquiamuniUser>(await manager.FindByEmailAsync(email));
+            Assert.False(user.EmailConfirmed);
+            confirmacao = await manager.GenerateEmailConfirmationTokenAsync(user);
+        }
+        using var confirmada = await LoginAsync(client, AuthEndpoints.ConfirmEmailEndpoint,
+            new { email, token = confirmacao });
+        Assert.Equal(HttpStatusCode.NoContent, confirmada.StatusCode);
+        using var pedidoRecuperacao = await LoginAsync(client, AuthEndpoints.ForgotPasswordEndpoint, new { email });
+        Assert.Equal(HttpStatusCode.Accepted, pedidoRecuperacao.StatusCode);
+        await using (var db = banco.CreateVerificationContext())
+            Assert.Equal(2, await db.EmailOutboxMessages.CountAsync());
+        string recuperacao;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var manager = scope.ServiceProvider.GetRequiredService<UserManager<XaquiamuniUser>>();
+            var user = Assert.IsType<XaquiamuniUser>(await manager.FindByEmailAsync(email));
+            Assert.True(user.EmailConfirmed);
+            recuperacao = await manager.GeneratePasswordResetTokenAsync(user);
+        }
+        const string novaSenha = "Recuperacao sintetica 459!";
+        using var redefinida = await LoginAsync(client, AuthEndpoints.ResetPasswordEndpoint,
+            new { email, token = recuperacao, newPassword = novaSenha });
+        Assert.Equal(HttpStatusCode.NoContent, redefinida.StatusCode);
+        using var novaSessao = await LoginAdminAsync(client, email, novaSenha);
+        Assert.Equal(HttpStatusCode.NoContent, novaSessao.StatusCode);
+    }
+
+    [SqlServerIntegrationFact]
     public async Task ProvisionedAdministrator_CanLoginWithoutClientEmailGate_AndSecurityStampInvalidatesSession()
     {
         await using var database = await SqlServerTestDatabase.CreateAsync();

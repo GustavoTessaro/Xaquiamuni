@@ -26,6 +26,7 @@
     <ProjectReference Include="..\..\src\Api\Xaquiamuni.Api.csproj" />
     <ProjectReference Include="..\..\src\Infraestrutura\Xaquiamuni.Infraestrutura.csproj" />
     <ProjectReference Include="..\..\tools\Xaquiamuni.PreVoo\Xaquiamuni.PreVoo.csproj" />
+    <ProjectReference Include="..\..\tools\Xaquiamuni.BootstrapAdmin\Xaquiamuni.BootstrapAdmin.csproj" />
   </ItemGroup>
 
 </Project>
