@@ -72,6 +72,16 @@ export class ImagensProdutoService {
     );
   }
 
+  substituir(produtoId: string, imagemId: string, arquivo: File): Observable<AdminProdutoImagem> {
+    const form = new FormData();
+    form.append('arquivo', arquivo, arquivo.name);
+    return this.withCsrf((requestToken) =>
+      this.http.put<AdminProdutoImagem>(this.conteudoPath(produtoId, imagemId), form, {
+        headers: new HttpHeaders({ 'X-XSRF-TOKEN': requestToken }),
+      }),
+    );
+  }
+
   reordenar(produtoId: string, imagemIds: readonly string[]): Observable<AdminProdutoImagem[]> {
     return this.withCsrf((requestToken) =>
       this.http.put<AdminProdutoImagem[]>(

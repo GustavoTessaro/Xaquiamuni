@@ -36,7 +36,8 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureServices(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        bool production = false)
     {
         var connectionString = configuration.GetConnectionString("SqlServer");
 
@@ -144,14 +145,24 @@ public static class DependencyInjection
         services.AddScoped<IAjustarContagemInsumo, AjustarContagemInsumo>();
         services.AddScoped<IEstornarMovimentoInsumo, EstornarMovimentoInsumo>();
         services.AddScoped<IAtualizarPoliticaLoteInsumo, AtualizarPoliticaLoteInsumo>();
-        services.AddOptions<ArmazenamentoLocalImagemProdutoOptions>()
-            .Bind(configuration.GetSection(ArmazenamentoLocalImagemProdutoOptions.SectionName))
-            .Validate(
-                options => !string.IsNullOrWhiteSpace(options.RootPath)
-                    && Path.IsPathFullyQualified(options.RootPath),
-                "ProductImages:Storage:RootPath must be an absolute path.")
-            .ValidateOnStart();
-        services.AddSingleton<IArmazenamentoImagemProduto, ArmazenamentoLocalImagemProduto>();
+        var imagensAzure = ConfiguracaoArmazenamentoImagem.Ler(configuration, production);
+        if (imagensAzure is null)
+        {
+            services.AddOptions<ArmazenamentoLocalImagemProdutoOptions>()
+                .Bind(configuration.GetSection(ArmazenamentoLocalImagemProdutoOptions.SectionName))
+                .Validate(
+                    options => !string.IsNullOrWhiteSpace(options.RootPath)
+                        && Path.IsPathFullyQualified(options.RootPath),
+                    "ProductImages:Storage:RootPath must be an absolute path.")
+                .ValidateOnStart();
+            services.AddSingleton<IArmazenamentoImagemProduto, ArmazenamentoLocalImagemProduto>();
+        }
+        else
+        {
+            services.AddSingleton(_ => new ArmazenamentoAzureBlobImagemProduto(imagensAzure.CriarCliente()));
+            services.AddSingleton<IArmazenamentoImagemProduto>(sp => sp.GetRequiredService<ArmazenamentoAzureBlobImagemProduto>());
+            services.AddScoped<IPrepararUploadImagemProduto, PrepararUploadAzureImagemProduto>();
+        }
         services.AddScoped<LimpezaImagensProduto>();
         services.AddSingleton<IProcessadorImagemProduto, ProcessadorImagemProduto>();
         services.AddSingleton<IProdutoImagemOperacaoLogger, ProdutoImagemOperacaoLogger>();

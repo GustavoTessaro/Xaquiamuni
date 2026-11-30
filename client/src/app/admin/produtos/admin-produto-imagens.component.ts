@@ -45,6 +45,7 @@ const ALLOWED_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 export class AdminProdutoImagensComponent {
   protected readonly produto = signal<AdminProduto | null>(null);
   protected readonly imagens = signal<AdminProdutoImagem[]>([]);
+  private readonly revisaoConteudo = signal(0);
   protected readonly carregando = signal(true);
   protected readonly erroCarregamento = signal('');
   protected readonly erroOperacao = signal('');
@@ -236,6 +237,40 @@ export class AdminProdutoImagensComponent {
 
   protected visualizarImagem(imagem: AdminProdutoImagem): void {
     this.imagemEmDestaqueId.set(imagem.id);
+  }
+
+  protected urlConteudo(imagem: AdminProdutoImagem): string {
+    const revisao = this.revisaoConteudo();
+    return revisao ? `${imagem.conteudoUrl}?rev=${revisao}` : imagem.conteudoUrl;
+  }
+
+  protected substituirImagem(imagem: AdminProdutoImagem, input: HTMLInputElement): void {
+    const arquivo = input.files?.item(0);
+    input.value = '';
+    if (!arquivo || this.ocupado()) return;
+    this.mensagem.set('');
+    this.erroOperacao.set('');
+    this.mutacaoEmAndamento.set(true);
+    this.imagensService.substituir(this.produtoId, imagem.id, arquivo)
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.mutacaoEmAndamento.set(false)),
+      )
+      .subscribe({
+        next: (atualizada) => {
+          this.imagens.update((atuais) =>
+            atuais.map((item) => item.id === atualizada.id ? atualizada : item));
+          this.revisaoConteudo.update((revisao) => revisao + 1);
+          this.mensagem.set('Foto substituída.');
+        },
+        error: (erro: unknown) => {
+          this.erroOperacao.set(this.mensagemErroHttp(erro,
+            'A substituição não foi confirmada. Confira a galeria antes de tentar novamente.'));
+          this.revisaoConteudo.update((revisao) => revisao + 1);
+          void this.atualizarImagens(false);
+          this.redirecionarSessaoExpirada(erro);
+        },
+      });
   }
 
   protected mover(imagem: AdminProdutoImagem, direcao: -1 | 1): void {

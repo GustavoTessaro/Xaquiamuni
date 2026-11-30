@@ -10,23 +10,37 @@ public sealed class GerenciarImagensProduto : IGerenciarImagensProduto
     private readonly IProcessadorImagemProduto _processador;
     private readonly IArmazenamentoImagemProduto _armazenamento;
     private readonly IProdutoImagemOperacaoLogger _operacaoLogger;
+    private readonly IPrepararUploadImagemProduto? _prepararUpload;
 
     public GerenciarImagensProduto(
         IProdutoRepository repository,
         IProcessadorImagemProduto processador,
         IArmazenamentoImagemProduto armazenamento,
-        IProdutoImagemOperacaoLogger operacaoLogger)
+        IProdutoImagemOperacaoLogger operacaoLogger,
+        IPrepararUploadImagemProduto? prepararUpload = null)
     {
         _repository = repository;
         _processador = processador;
         _armazenamento = armazenamento;
         _operacaoLogger = operacaoLogger;
+        _prepararUpload = prepararUpload;
     }
 
-    public async Task<ProdutoImagemOperacaoResult> AdicionarAsync(
+    public Task<ProdutoImagemOperacaoResult> AdicionarAsync(
         Guid produtoId,
         AdicionarImagemProdutoInput? input,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GravarAsync(produtoId, null, input, cancellationToken);
+
+    public Task<ProdutoImagemOperacaoResult> SubstituirAsync(
+        Guid produtoId, Guid imagemId, AdicionarImagemProdutoInput? input,
+        CancellationToken cancellationToken = default) =>
+        imagemId == Guid.Empty
+            ? Task.FromResult(ProdutoImagemOperacaoResult.ValidationFailed("imagemId", "O identificador da imagem é obrigatório."))
+            : GravarAsync(produtoId, imagemId, input, cancellationToken);
+
+    private async Task<ProdutoImagemOperacaoResult> GravarAsync(
+        Guid produtoId, Guid? imagemId, AdicionarImagemProdutoInput? input, CancellationToken cancellationToken)
     {
         if (produtoId == Guid.Empty)
         {
@@ -53,6 +67,8 @@ public sealed class GerenciarImagensProduto : IGerenciarImagensProduto
         }
 
         var varianteIds = input.VarianteIds?.ToArray() ?? [];
+        if (imagemId.HasValue && varianteIds.Length > 0)
+            return ProdutoImagemOperacaoResult.ValidationFailed("varianteIds", "A substituição preserva os vínculos da imagem.");
         if (varianteIds.Any(id => id == Guid.Empty)
             || varianteIds.Distinct().Count() != varianteIds.Length)
         {
@@ -68,7 +84,11 @@ public sealed class GerenciarImagensProduto : IGerenciarImagensProduto
             return ProdutoImagemOperacaoResult.ProductNotFound();
         }
 
-        if (produto.Imagens.Count >= ProdutoImagem.QuantidadeMaximaPorProduto)
+        var imagemAnterior = produto.Imagens.SingleOrDefault(imagem => imagem.Id == imagemId);
+        if (imagemId.HasValue && imagemAnterior is null)
+            return ProdutoImagemOperacaoResult.ImageNotFound();
+
+        if (!imagemId.HasValue && produto.Imagens.Count >= ProdutoImagem.QuantidadeMaximaPorProduto)
         {
             return ProdutoImagemOperacaoResult.Conflict(
                 $"Um produto pode possuir no máximo {ProdutoImagem.QuantidadeMaximaPorProduto} imagens.");
@@ -93,10 +113,17 @@ public sealed class GerenciarImagensProduto : IGerenciarImagensProduto
         using (processada)
         {
             var chave = ChaveArmazenamentoImagemProduto.Gerar();
+            IUploadImagemProduto? upload = null;
+            await using var liberarUpload = new LiberarUpload(() => upload);
             try
             {
-                await _armazenamento.ArmazenarAsync(chave, processada.Conteudo, cancellationToken)
-                    .ConfigureAwait(false);
+                if (_prepararUpload is null)
+                    await _armazenamento.ArmazenarAsync(chave, processada.Conteudo, cancellationToken).ConfigureAwait(false);
+                else
+                {
+                    upload = await _prepararUpload.PrepararAsync(chave, cancellationToken).ConfigureAwait(false);
+                    await upload.ArmazenarAsync(processada.Conteudo, cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (IOException exception)
             {
@@ -149,6 +176,8 @@ public sealed class GerenciarImagensProduto : IGerenciarImagensProduto
                 execution = await _repository.ExecutarMutacaoComResultadoAsync(
                     async (session, token) =>
                     {
+                        if (upload is not null)
+                            await upload.ConfirmarBloqueioAsync(token).ConfigureAwait(false);
                         var produtoAtual = await session.BuscarProdutoAsync(produtoId, token)
                             .ConfigureAwait(false);
                         if (produtoAtual is null)
@@ -166,6 +195,17 @@ public sealed class GerenciarImagensProduto : IGerenciarImagensProduto
 
                         try
                         {
+                            if (imagemAnterior is not null)
+                            {
+                                var atual = produtoAtual.Imagens.SingleOrDefault(imagem => imagem.Id == imagemId);
+                                if (atual is null) return ProdutoResult.ImageNotFound();
+                                if (atual.ChaveArmazenamento != imagemAnterior.ChaveArmazenamento)
+                                    return ProdutoResult.Conflict("O conteúdo da imagem foi atualizado. Consulte a galeria.");
+                                atual.AtualizarConteudo(chave, nomeOriginal, processada.TipoConteudo,
+                                    processada.TamanhoBytes, processada.LarguraPixels, processada.AlturaPixels);
+                                return ProdutoResult.Success(produtoAtual);
+                            }
+
                             var imagem = produtoAtual.AdicionarImagem(
                                 chave,
                                 nomeOriginal,
@@ -615,6 +655,7 @@ public sealed class GerenciarImagensProduto : IGerenciarImagensProduto
         string chave,
         Exception? causa)
     {
+        if (_prepararUpload is not null) return true; // A fila durável confirma a propriedade antes de compensar.
         try
         {
             await _armazenamento.ExcluirAsync(chave, CancellationToken.None).ConfigureAwait(false);
@@ -630,6 +671,11 @@ public sealed class GerenciarImagensProduto : IGerenciarImagensProduto
                 causa is null ? exception : new AggregateException(causa, exception));
             return false;
         }
+    }
+
+    private sealed class LiberarUpload(Func<IUploadImagemProduto?> obter) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => obter()?.DisposeAsync() ?? ValueTask.CompletedTask;
     }
 
     private static ProdutoImagemOperacaoResult MapearResultado(ProdutoResult result) =>

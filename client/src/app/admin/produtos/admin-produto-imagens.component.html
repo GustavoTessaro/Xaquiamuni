@@ -100,7 +100,7 @@
               </div>
             } @else {
               <img
-                [src]="destaque.conteudoUrl"
+                [src]="urlConteudo(destaque)"
                 [alt]="'Foto em destaque do produto: ' + destaque.nomeOriginal"
                 (error)="marcarImagemIndisponivel(destaque.id)"
                 class="max-h-[28rem] min-h-56 w-full rounded-xl bg-white object-contain"
@@ -169,7 +169,7 @@
                       </div>
                     } @else {
                       <img
-                        [src]="imagem.conteudoUrl"
+                        [src]="urlConteudo(imagem)"
                         [alt]="'Miniatura: ' + imagem.nomeOriginal"
                         (error)="marcarImagemIndisponivel(imagem.id)"
                         class="h-24 w-24 shrink-0 rounded-lg bg-slate-50 object-cover"
@@ -239,6 +239,23 @@
                       class="min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                     >
                       Mover para baixo
+                    </button>
+                    <input
+                      #arquivoSubstituto
+                      type="file"
+                      hidden
+                      accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                      [attr.aria-label]="'Novo arquivo para ' + imagem.nomeOriginal"
+                      (change)="substituirImagem(imagem, arquivoSubstituto)"
+                    />
+                    <button
+                      type="button"
+                      (click)="arquivoSubstituto.click()"
+                      [disabled]="ocupado()"
+                      [attr.aria-label]="'Substituir foto ' + imagem.nomeOriginal"
+                      class="min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      Substituir foto
                     </button>
                     <button
                       type="button"

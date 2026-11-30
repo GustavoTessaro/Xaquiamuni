@@ -55,7 +55,7 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
             "20261124060713_AuditarExclusaoProdutoELimpezaImagens", "20261124071353_AuditarExclusaoInsumos",
             "20261124203428_AuditarExclusaoReceitas", "20261125044134_AdicionarEmailComercial", "20261125170254_PreservarHistoricoPix",
             "20261129063632_RegistrarRevisoesVendaExterna", "20261129065423_RastrearCorrecaoEstoqueVendaExterna",
-            "20261130035423_RegistrarEventosFinanceirosVendaExterna" },
+            "20261130035423_RegistrarEventosFinanceirosVendaExterna", "20261130050701_RastrearUploadImagensAzure" },
             await db.Database.GetPendingMigrationsAsync());
         await db.Database.MigrateAsync();
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());

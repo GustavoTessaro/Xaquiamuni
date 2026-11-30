@@ -52,7 +52,21 @@ public static class AdminProdutoImagemEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
 
-        group.MapPost("", AdicionarAsync)
+        MapearUpload(group.MapPost("", AdicionarAsync))
+            .WithName("CreateAdminProductImage")
+            .WithSummary("Adiciona uma imagem processada à galeria do produto.")
+            .WithDescription(
+                "Aceita exatamente um arquivo no campo 'arquivo' e IDs opcionais repetidos no campo 'varianteIds'. "
+                + "O arquivo é limitado a 5 MiB e a requisição a 5 MiB mais 64 KiB.")
+            .Produces<ProdutoImagemResponse>(StatusCodes.Status201Created);
+
+        MapearUpload(group.MapPut("/{imagemId:guid}/conteudo", SubstituirAsync))
+            .WithName("ReplaceAdminProductImageContent")
+            .WithSummary("Substitui o conteúdo de uma imagem e preserva seus vínculos.")
+            .WithDescription("Aceita um arquivo de até 5 MiB no campo 'arquivo'.")
+            .Produces<ProdutoImagemResponse>(StatusCodes.Status200OK);
+
+        static RouteHandlerBuilder MapearUpload(RouteHandlerBuilder rota) => rota
             .RequireXaquiamuniAntiforgery()
             .WithMetadata(
                 new RequestSizeLimitAttribute(TamanhoMaximoRequisicaoBytes),
@@ -67,12 +81,6 @@ public static class AdminProdutoImagemEndpoints
                     MultipartHeadersLengthLimit = 16 * 1024
                 })
             .Accepts<AdicionarProdutoImagemRequest>("multipart/form-data")
-            .WithName("CreateAdminProductImage")
-            .WithSummary("Adiciona uma imagem processada à galeria do produto.")
-            .WithDescription(
-                "Aceita exatamente um arquivo no campo 'arquivo' e IDs opcionais repetidos no campo 'varianteIds'. "
-                + "O arquivo é limitado a 5 MiB e a requisição a 5 MiB mais 64 KiB.")
-            .Produces<ProdutoImagemResponse>(StatusCodes.Status201Created)
             .ProducesValidationProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
@@ -187,11 +195,21 @@ public static class AdminProdutoImagemEndpoints
         return new ProdutoImagemConteudoHttpResult(result, publicContent: false);
     }
 
-    private static async Task<IResult> AdicionarAsync(
+    private static Task<IResult> AdicionarAsync(
         HttpContext context,
         Guid produtoId,
         IGerenciarImagensProduto gerenciarImagens,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        GravarAsync(context, produtoId, null, gerenciarImagens, cancellationToken);
+
+    private static Task<IResult> SubstituirAsync(
+        HttpContext context, Guid produtoId, Guid imagemId,
+        IGerenciarImagensProduto gerenciarImagens, CancellationToken cancellationToken) =>
+        GravarAsync(context, produtoId, imagemId, gerenciarImagens, cancellationToken);
+
+    private static async Task<IResult> GravarAsync(
+        HttpContext context, Guid produtoId, Guid? imagemId,
+        IGerenciarImagensProduto gerenciarImagens, CancellationToken cancellationToken)
     {
         if (!context.Request.HasFormContentType
             || !string.Equals(
@@ -266,16 +284,15 @@ public static class AdminProdutoImagemEndpoints
         }
 
         using var stream = arquivo.OpenReadStream();
-        var result = await gerenciarImagens.AdicionarAsync(
-                produtoId,
-                new AdicionarImagemProdutoInput(stream, arquivo.FileName, varianteIds),
-                cancellationToken)
-            .ConfigureAwait(false);
+        var input = new AdicionarImagemProdutoInput(stream, arquivo.FileName, varianteIds);
+        var result = await (imagemId is { } id
+                ? gerenciarImagens.SubstituirAsync(produtoId, id, input, cancellationToken)
+                : gerenciarImagens.AdicionarAsync(produtoId, input, cancellationToken)).ConfigureAwait(false);
 
         if (result.Status == ProdutoImagemOperacaoStatus.Success)
         {
             var imagem = ProdutoImagemResponse.From(result.Imagem!);
-            return Results.Created(ImagemPath(produtoId, imagem.Id), imagem);
+            return imagemId.HasValue ? Results.Ok(imagem) : Results.Created(ImagemPath(produtoId, imagem.Id), imagem);
         }
 
         return MapFailure(result.Status, result.Erros, result.Mensagem);

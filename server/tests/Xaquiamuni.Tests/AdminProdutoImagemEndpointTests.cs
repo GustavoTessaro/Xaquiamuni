@@ -633,6 +633,10 @@ public sealed class AdminProdutoImagemEndpointTests
         public AdicionarImagemProdutoInput? LastInput { get; private set; }
         public byte[]? LastFileBytes { get; private set; }
 
+        public Task<ProdutoImagemOperacaoResult> SubstituirAsync(Guid produtoId, Guid imagemId,
+            AdicionarImagemProdutoInput? input, CancellationToken cancellationToken = default) =>
+            AdicionarAsync(produtoId, input, cancellationToken);
+
         public async Task<ProdutoImagemOperacaoResult> AdicionarAsync(
             Guid produtoId,
             AdicionarImagemProdutoInput? input,

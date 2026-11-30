@@ -118,6 +118,25 @@ public sealed class AdminProdutoImagemSqlServerIntegrationTests
         using var publishResponse = await client.SendAsync(publishRequest);
         Assert.Equal(HttpStatusCode.OK, publishResponse.StatusCode);
 
+        await using var verification = database.CreateVerificationContext();
+        var chaveAnterior = await verification.ProdutoImagens.Where(i => i.Id == imageDto.Id)
+            .Select(i => i.ChaveArmazenamento).SingleAsync();
+        using var replacement = new HttpRequestMessage(HttpMethod.Put, imageDto.ConteudoUrl);
+        using var replacementForm = new MultipartFormDataContent();
+        replacementForm.Add(new ByteArrayContent(CreateSyntheticPng()), AdminProdutoImagemEndpoints.CampoArquivo, "nova.png");
+        replacement.Content = replacementForm;
+        AddAntiforgery(replacement, csrf);
+        using var replacementResponse = await client.SendAsync(replacement);
+        Assert.Equal(HttpStatusCode.OK, replacementResponse.StatusCode);
+        var replaced = Assert.IsType<ProdutoImagemResponse>(
+            await replacementResponse.Content.ReadFromJsonAsync<ProdutoImagemResponse>());
+        Assert.Equal(imageDto.Id, replaced.Id);
+        Assert.Equal(imageDto.ConteudoUrl, replaced.ConteudoUrl);
+        Assert.True(replaced.Principal);
+        Assert.Equal("nova.png", replaced.NomeOriginal);
+        Assert.NotEqual(chaveAnterior, await verification.ProdutoImagens.Where(i => i.Id == imageDto.Id)
+            .Select(i => i.ChaveArmazenamento).SingleAsync());
+
         using var blockedDeleteRequest = new HttpRequestMessage(
             HttpMethod.Delete,
             $"{imagePath}/{imageDto.Id:D}");
@@ -143,7 +162,6 @@ public sealed class AdminProdutoImagemSqlServerIntegrationTests
         Assert.True(remocao?.RemovidaDoCatalogo);
         Assert.False(remocao?.LimpezaFisicaConcluida);
 
-        await using var verification = database.CreateVerificationContext();
         Assert.False(await verification.ProdutoImagens.AnyAsync(item => item.Id == imageDto.Id));
         using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         while (await verification.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM LimpezasImagensProdutos")
@@ -169,6 +187,7 @@ public sealed class AdminProdutoImagemSqlServerIntegrationTests
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["ConnectionStrings:SqlServer"] = connectionString,
+                    ["ProductImages:Storage:Provider"] = "Local",
                     ["ProductImages:Storage:RootPath"] = storagePath,
                     ["EmailOutboxWorker:Enabled"] = "false",
                     ["ResendEmail:Enabled"] = "false"
@@ -214,7 +233,7 @@ public sealed class AdminProdutoImagemSqlServerIntegrationTests
         request.Headers.Add("Cookie", csrf.CookiePair);
     }
 
-    private static byte[] CreateSyntheticPng()
+    internal static byte[] CreateSyntheticPng()
     {
         using var bitmap = new SKBitmap(32, 24);
         bitmap.Erase(SKColors.MediumPurple);

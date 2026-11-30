@@ -153,8 +153,9 @@ public sealed class EfProdutoRepository : IProdutoRepository
                     if (result.Status == ProdutoStatus.Success)
                     {
                         var imagensRemovidas = _dbContext.ChangeTracker.Entries<ProdutoImagem>()
-                            .Where(entry => entry.State == EntityState.Deleted)
-                            .Select(entry => entry.Entity.ChaveArmazenamento)
+                            .Where(entry => entry.State == EntityState.Deleted
+                                || entry.State == EntityState.Modified && entry.Property(i => i.ChaveArmazenamento).IsModified)
+                            .Select(entry => entry.Property(i => i.ChaveArmazenamento).OriginalValue)
                             .ToArray();
                         foreach (var chave in imagensRemovidas)
                             _dbContext.Add(new LimpezaImagemProduto(Guid.NewGuid(), chave, DateTimeOffset.UtcNow));

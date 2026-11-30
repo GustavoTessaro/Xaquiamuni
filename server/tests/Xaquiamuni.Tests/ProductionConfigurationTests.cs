@@ -237,6 +237,8 @@ public sealed class ProductionConfigurationTests
         ["ReverseProxy:KnownProxies:0"] = "192.0.2.10",
         ["DataProtection:ApplicationName"] = "xaquiamuni-tests",
         ["DataProtection:KeyRingBlobUri"] = "https://sample.blob.core.windows.net/keyring/keys.xml",
+        ["ProductImages:Storage:Provider"] = "AzureBlob",
+        ["ProductImages:Storage:ContainerUri"] = "https://sample.blob.core.windows.net/images",
         ["DataProtection:KeyVaultKeyUri"] = "https://sample.vault.azure.net/keys/xaquiamuni",
     };
 }

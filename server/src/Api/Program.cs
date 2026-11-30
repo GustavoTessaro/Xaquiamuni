@@ -29,7 +29,7 @@ if (webSecurity is not null)
     webSecurity.ConfigureKeyRing(dataProtection);
     builder.Services.Configure<ForwardedHeadersOptions>(webSecurity.ConfigureForwarding);
 }
-builder.Services.AddInfrastructureServices(builder.Configuration);
+builder.Services.AddInfrastructureServices(builder.Configuration, builder.Environment.IsProduction());
 builder.Services.AddProductImageCleanupWorker();
 builder.Services.AddXaquiamuniAuthentication();
 builder.Services.AddXaquiamuniAntiforgery();

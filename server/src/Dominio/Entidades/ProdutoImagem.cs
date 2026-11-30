@@ -16,12 +16,6 @@ public sealed class ProdutoImagem
     private ProdutoImagem(
         Guid id,
         Guid produtoId,
-        string chaveArmazenamento,
-        string nomeOriginal,
-        string tipoConteudo,
-        long tamanhoBytes,
-        int larguraPixels,
-        int alturaPixels,
         int ordemExibicao,
         int slotGaleria,
         bool principal,
@@ -30,12 +24,6 @@ public sealed class ProdutoImagem
     {
         Id = id;
         ProdutoId = produtoId;
-        ChaveArmazenamento = chaveArmazenamento;
-        NomeOriginal = nomeOriginal;
-        TipoConteudo = tipoConteudo;
-        TamanhoBytes = tamanhoBytes;
-        LarguraPixels = larguraPixels;
-        AlturaPixels = alturaPixels;
         OrdemExibicao = ordemExibicao;
         SlotGaleria = slotGaleria;
         Principal = principal;
@@ -72,6 +60,20 @@ public sealed class ProdutoImagem
         DateTimeOffset? criadoEmUtc = null)
     {
         ArgumentNullException.ThrowIfNull(produto);
+        var imagem = new ProdutoImagem(Guid.NewGuid(), produto.Id, ordemExibicao, slotGaleria,
+            principal, criadoEmUtc ?? DateTimeOffset.UtcNow, produto);
+        imagem.AtualizarConteudo(chaveArmazenamento, nomeOriginal, tipoConteudo, tamanhoBytes, larguraPixels, alturaPixels);
+        imagem.DefinirOrdemExibicao(ordemExibicao);
+        if (slotGaleria is < 1 or > QuantidadeMaximaPorProduto)
+            throw new ArgumentOutOfRangeException(nameof(slotGaleria), "A vaga da imagem deve estar entre 1 e 5.");
+        if (imagem.CriadoEmUtc.Offset != TimeSpan.Zero)
+            throw new ArgumentException("A data de criação da imagem deve estar em UTC.", nameof(criadoEmUtc));
+        return imagem;
+    }
+
+    public void AtualizarConteudo(string? chaveArmazenamento, string? nomeOriginal, string? tipoConteudo,
+        long tamanhoBytes, int larguraPixels, int alturaPixels)
+    {
         var storageKey = ValidarChaveArmazenamento(chaveArmazenamento);
         var originalName = ValidarNomeOriginal(nomeOriginal);
         var contentType = ValidarTipoConteudo(tipoConteudo);
@@ -96,42 +98,12 @@ public sealed class ProdutoImagem
                 "A altura da imagem deve ser positiva.");
         }
 
-        if (ordemExibicao is < 1 or > QuantidadeMaximaPorProduto)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(ordemExibicao),
-                "A ordem da imagem deve estar entre 1 e 5.");
-        }
-
-        if (slotGaleria is < 1 or > QuantidadeMaximaPorProduto)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(slotGaleria),
-                "A vaga da imagem deve estar entre 1 e 5.");
-        }
-
-        var creationTime = criadoEmUtc ?? DateTimeOffset.UtcNow;
-        if (creationTime.Offset != TimeSpan.Zero)
-        {
-            throw new ArgumentException(
-                "A data de criação da imagem deve estar em UTC.",
-                nameof(criadoEmUtc));
-        }
-
-        return new ProdutoImagem(
-            Guid.NewGuid(),
-            produto.Id,
-            storageKey,
-            originalName,
-            contentType,
-            tamanhoBytes,
-            larguraPixels,
-            alturaPixels,
-            ordemExibicao,
-            slotGaleria,
-            principal,
-            creationTime,
-            produto);
+        ChaveArmazenamento = storageKey;
+        NomeOriginal = originalName;
+        TipoConteudo = contentType;
+        TamanhoBytes = tamanhoBytes;
+        LarguraPixels = larguraPixels;
+        AlturaPixels = alturaPixels;
     }
 
     internal void DefinirOrdemExibicao(int ordemExibicao)

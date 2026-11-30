@@ -7,6 +7,10 @@ public interface IGerenciarImagensProduto
         AdicionarImagemProdutoInput? input,
         CancellationToken cancellationToken = default);
 
+    Task<ProdutoImagemOperacaoResult> SubstituirAsync(
+        Guid produtoId, Guid imagemId, AdicionarImagemProdutoInput? input,
+        CancellationToken cancellationToken = default);
+
     Task<ProdutoImagemOperacaoResult> ListarAsync(
         Guid produtoId,
         CancellationToken cancellationToken = default);

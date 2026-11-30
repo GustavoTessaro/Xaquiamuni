@@ -1048,15 +1048,39 @@ try {
         method:'POST', headers:{'X-XSRF-TOKEN':requestToken}, body:form });
       return [r.status, await r.json()];
     })()`);
+    const selecionarFoto = (seletor, nome, cor, lado) => a.ev(`(async () => {
+      const input = document.querySelector(${JSON.stringify(seletor)});
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = ${lado};
+      const contexto = canvas.getContext('2d');
+      contexto.fillStyle = ${JSON.stringify(cor)}; contexto.fillRect(0, 0, ${lado}, ${lado});
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      const arquivos = new DataTransfer();
+      arquivos.items.add(new File([blob], ${JSON.stringify(nome)}, { type: 'image/png' }));
+      input.files = arquivos.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
     const vizinho = await criar('Produto preservado');
-    const [vizinhoStatus] = await foto(vizinho);
-    assert.equal(vizinhoStatus, 201);
-    const [segundaFoto] = await foto(vizinho, 'removivel.png');
-    assert.equal(segundaFoto, 201);
     const galeria = '/admin/produtos/' + vizinho.id + '/fotos';
     const rotaImagens = base + '/' + vizinho.id + '/imagens';
     await a.ir(galeria);
-    const removerFoto = botao('Remover foto removivel.png');
+    await waitFor(() => a.ev("!!document.querySelector('#selecionar-imagens')"), 'seletor de upload da galeria');
+    await selecionarFoto('#selecionar-imagens', 'foto.png', '#277c51', 96);
+    await waitFor(() => a.ev('!!(' + botao('Enviar fotos') + ')'), 'foto pronta para envio');
+    await a.ev('(' + botao('Enviar fotos') + ').click()');
+    await waitFor(() => a.ev("Array.from(document.images).some(i => i.src.includes('/conteudo') && i.naturalWidth > 0)"),
+      'foto cadastrada na galeria Angular');
+    const [segundaFoto, fotoAnterior] = await foto(vizinho, 'removivel.png');
+    assert.equal(segundaFoto, 201);
+    await a.ir(galeria);
+    await waitFor(() => a.ev("!!document.querySelector('[aria-label=\"Novo arquivo para removivel.png\"]')"),
+      'seletor de substituição da foto');
+    await selecionarFoto('[aria-label="Novo arquivo para removivel.png"]', 'substituida.png', '#a22a34', 64);
+    await texto('Foto substituída.');
+    const fotoAtual = (await pedir(rotaImagens, 'GET')).body.find(imagem => imagem.id === fotoAnterior.id);
+    assert.equal(fotoAtual.nomeOriginal, 'substituida.png');
+    assert.equal(fotoAtual.larguraPixels, 64);
+    const removerFoto = botao('Remover foto substituida.png');
     await waitFor(() => a.ev('!!(' + removerFoto + ')'), 'ação de remoção individual');
     for (const [width, modo] of [[375, 'dark'], [375, 'light'], [1280, 'dark'], [1280, 'light']]) {
       await call('Emulation.setDeviceMetricsOverride', { width, height: 900, mobile: false, deviceScaleFactor: 1 }, a.sessionId);
@@ -1071,7 +1095,7 @@ try {
       try {
         await a.ev("setTimeout(() => (" + removerFoto + ").click(), 0)");
         await waitFor(() => decisao.processada, 'confirmação da foto');
-        assert.ok(decisao.mensagem.includes('removivel.png') && decisao.mensagem.includes('permanentemente'));
+        assert.ok(decisao.mensagem.includes('substituida.png') && decisao.mensagem.includes('permanentemente'));
       } finally {
         confirmacoes.delete(a.sessionId);
       }

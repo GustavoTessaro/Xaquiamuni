@@ -8,7 +8,7 @@ using Xaquiamuni.Infraestrutura.Persistencia;
 
 namespace Xaquiamuni.Infraestrutura.Imagens;
 
-internal sealed record LimpezaImagemProduto(Guid Id, string Chave, DateTimeOffset ProximaTentativaUtc);
+internal sealed record LimpezaImagemProduto(Guid Id, string Chave, DateTimeOffset ProximaTentativaUtc, Guid? UploadId = null);
 
 public sealed class LimpezaImagensProduto(
     XaquiamuniDbContext db, IArmazenamentoImagemProduto armazenamento, TimeProvider relogio,
@@ -18,17 +18,28 @@ public sealed class LimpezaImagensProduto(
     {
         if (!db.Database.IsSqlServer()) return;
         var agora = relogio.GetUtcNow();
-        var ids = await db.Set<LimpezaImagemProduto>().AsNoTracking()
+        var candidatos = await db.Set<LimpezaImagemProduto>().AsNoTracking()
             .Where(p => p.ProximaTentativaUtc <= agora)
             .OrderBy(p => p.ProximaTentativaUtc).ThenBy(p => p.Id)
-            .Select(p => p.Id).Take(32).ToArrayAsync(ct);
-        foreach (var id in ids)
-            await ProcessarAsync(id, ct);
+            .Select(p => new { p.Id, p.Chave }).Take(32).ToArrayAsync(ct);
+        foreach (var candidato in candidatos)
+            await ProcessarAsync(candidato.Id, candidato.Chave, ct);
     }
 
-    private async Task ProcessarAsync(Guid id, CancellationToken ct)
+    private async Task ProcessarAsync(Guid id, string chaveCandidata, CancellationToken ct)
     {
         await using var transacao = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (armazenamento is ArmazenamentoAzureBlobImagemProduto)
+        {
+            var recurso = PrepararUploadAzureImagemProduto.Recurso(chaveCandidata);
+            var bloqueio = await db.Database.SqlQuery<int>($"""
+                DECLARE @resultado int;
+                EXEC @resultado = sys.sp_getapplock @Resource = {recurso},
+                    @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 0;
+                SELECT @resultado AS [Value];
+                """).ToListAsync(ct);
+            if (bloqueio.Single() < 0) return;
+        }
         var pendente = await db.Set<LimpezaImagemProduto>().FromSqlInterpolated($"""
             SELECT * FROM [LimpezasImagensProdutos] WITH (UPDLOCK)
             WHERE [Id] = {id} AND [ProximaTentativaUtc] <= {relogio.GetUtcNow()}
@@ -52,8 +63,14 @@ public sealed class LimpezaImagensProduto(
         {
             try
             {
-                // A transação protege a consulta durante a operação local de filesystem.
-                if (await armazenamento.ExisteAsync(chave, ct))
+                // A transação serializável protege a verificação de referências durante a exclusão limitada.
+                if (pendente.UploadId is { } upload)
+                {
+                    if (armazenamento is not ArmazenamentoAzureBlobImagemProduto azure)
+                        throw new IOException("A intenção de upload exige o provedor Azure Blob.");
+                    await azure.ExcluirSePertencerAsync(chave, upload, ct);
+                }
+                else if (armazenamento is ArmazenamentoAzureBlobImagemProduto || await armazenamento.ExisteAsync(chave, ct))
                     await armazenamento.ExcluirAsync(chave, ct);
                 else
                     resultado = "arquivo já ausente";

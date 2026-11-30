@@ -2887,6 +2887,9 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                     b.Property<DateTimeOffset>("ProximaTentativaUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<Guid?>("UploadId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ProximaTentativaUtc", "Id");

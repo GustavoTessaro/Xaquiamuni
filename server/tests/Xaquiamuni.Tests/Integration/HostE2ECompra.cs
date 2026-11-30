@@ -73,6 +73,7 @@ internal sealed class HostE2ECompra : IAsyncDisposable
             ["EmailOutboxWorker:Enabled"] = "false",
             ["ResendEmail:Enabled"] = "false",
             ["PromocoesComerciais:Habilitadas"] = promocoesComerciais.ToString(),
+            ["ProductImages:Storage:Provider"] = "Local",
             ["ProductImages:Storage:RootPath"] = Path.Combine(temporario, "imagens"),
             ["CpfProtection:CurrentEncryptionKeyVersion"] = "e2e",
             ["CpfProtection:EncryptionKeys:e2e"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
