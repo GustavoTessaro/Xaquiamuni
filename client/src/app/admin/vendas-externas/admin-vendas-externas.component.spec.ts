@@ -319,7 +319,7 @@ describe('AdminVendasExternasComponent', () => {
     expect(sessionStorage.getItem(storageKey)).toBeNull();
   });
 
-  it('confirma recebimento uma vez e oculta cancelamento após atualizar o histórico', async () => {
+  it('confirma recebimento uma vez e permite iniciar o cancelamento após atualizar o histórico', async () => {
     const retorno = new Subject<typeof venda.resumo>();
     api.enviar.mockReturnValue(retorno);
     await render();
@@ -346,7 +346,7 @@ describe('AdminVendasExternasComponent', () => {
     retorno.next(venda.resumo);
     retorno.complete();
     await update();
-    expect(button('Cancelar venda')).toBeUndefined();
+    expect(button('Cancelar venda')).toBeDefined();
     expect(fixture.nativeElement.textContent).toContain('5,50');
   });
 
@@ -405,12 +405,14 @@ describe('AdminVendasExternasComponent', () => {
     checkbox().click();
     await update();
     expect(button('Confirmar cancelamento')?.disabled).toBe(true);
+    await field('tipoCancelamento', 'RegistroIncorreto');
     await field('motivo', cancelada.motivoCancelamento);
     await click('Confirmar cancelamento');
     expect(api.enviar).toHaveBeenCalledWith(
       expect.objectContaining({
         tipo: 'cancelar',
-        corpo: { motivo: cancelada.motivoCancelamento },
+        corpo: { motivo: cancelada.motivoCancelamento, tipo: 'RegistroIncorreto',
+          retornoFisicoConfirmado: false, confirmaObrigacao: false },
       }),
     );
     expect(fixture.nativeElement.textContent).toContain('Cancelada');

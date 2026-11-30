@@ -1548,6 +1548,82 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Xaquiamuni.Dominio.Estoque.CorrecaoRecebimentoVendaExterna", b =>
+                {
+                    b.Property<Guid>("RecebimentoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("RevisaoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("SubstitutoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("VendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("RecebimentoId");
+
+                    b.HasIndex("RevisaoId")
+                        .IsUnique();
+
+                    b.HasIndex("SubstitutoId")
+                        .IsUnique()
+                        .HasFilter("[SubstitutoId] IS NOT NULL");
+
+                    b.HasIndex("VendaId", "RecebimentoId");
+
+                    b.HasIndex("VendaId", "SubstitutoId");
+
+                    b.ToTable("CorrecoesRecebimentoVendaExterna", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CorrecoesRecebimentoVendaExterna_Substituto", "[SubstitutoId] IS NULL OR [SubstitutoId] <> [RecebimentoId]");
+                        });
+                });
+
+            modelBuilder.Entity("Xaquiamuni.Dominio.Estoque.DevolucaoVendaExterna", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("Data")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Meio")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("nvarchar(12)");
+
+                    b.Property<Guid?>("RecebimentoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Referencia")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<Guid>("RevisaoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("ValorCentavos")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("VendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RevisaoId")
+                        .IsUnique();
+
+                    b.HasIndex("VendaId", "RecebimentoId");
+
+                    b.ToTable("DevolucoesVendaExterna", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DevolucoesVendaExterna_Valor", "[ValorCentavos] > 0");
+                        });
+                });
+
             modelBuilder.Entity("Xaquiamuni.Dominio.Estoque.EntradaRecebimentoCompra", b =>
                 {
                     b.Property<Guid>("ComponenteId")
@@ -2317,8 +2393,6 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("VendaId");
-
                     b.HasIndex("ResponsavelId", "Chave")
                         .IsUnique();
 
@@ -2581,6 +2655,9 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                     b.Property<string>("MotivoCancelamento")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTimeOffset?>("ObrigacaoDesdeUtc")
+                        .HasColumnType("datetimeoffset");
 
                     b.Property<Guid>("ResponsavelId")
                         .HasColumnType("uniqueidentifier");
@@ -4085,6 +4162,55 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Xaquiamuni.Dominio.Estoque.CorrecaoRecebimentoVendaExterna", b =>
+                {
+                    b.HasOne("Xaquiamuni.Infraestrutura.Persistencia.RevisaoVendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("RevisaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.VendaExterna", null)
+                        .WithMany("Correcoes")
+                        .HasForeignKey("VendaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.RecebimentoVendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("VendaId", "RecebimentoId")
+                        .HasPrincipalKey("VendaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.RecebimentoVendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("VendaId", "SubstitutoId")
+                        .HasPrincipalKey("VendaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Xaquiamuni.Dominio.Estoque.DevolucaoVendaExterna", b =>
+                {
+                    b.HasOne("Xaquiamuni.Infraestrutura.Persistencia.RevisaoVendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("RevisaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.VendaExterna", null)
+                        .WithMany("Devolucoes")
+                        .HasForeignKey("VendaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.RecebimentoVendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("VendaId", "RecebimentoId")
+                        .HasPrincipalKey("VendaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("Xaquiamuni.Dominio.Estoque.EntradaRecebimentoCompra", b =>
                 {
                     b.HasOne("Xaquiamuni.Dominio.Estoque.ComponenteCompraMateriaPrima", null)
@@ -4848,6 +4974,10 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
 
             modelBuilder.Entity("Xaquiamuni.Dominio.Estoque.VendaExterna", b =>
                 {
+                    b.Navigation("Correcoes");
+
+                    b.Navigation("Devolucoes");
+
                     b.Navigation("Itens");
 
                     b.Navigation("Recebimentos");

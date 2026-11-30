@@ -327,7 +327,7 @@
           @if (venda.motivoCancelamento) {
             <p>Motivo do cancelamento: {{ venda.motivoCancelamento }}</p>
           }
-          <p class="font-semibold">{{ venda.resumo.situacaoPagamento }}</p>
+          <p class="font-semibold">{{ venda.resumo.situacao }} · {{ venda.resumo.situacaoPagamento === 'ADevolver' ? 'A devolver' : venda.resumo.situacaoPagamento }}</p>
           @if (venda.temCorrecoes) { <p>Venda com correções registradas</p> }
         </div>
         <dl class="grid gap-2 rounded-lg bg-emerald-50 p-3 sm:grid-cols-3">
@@ -344,6 +344,13 @@
             <dd class="font-semibold">{{ brl(venda.resumo.saldoCentavos) }}</dd>
           </div>
         </dl>
+        @if (venda.financeiro; as financeiro) {
+          <dl class="grid gap-2 rounded border p-3 sm:grid-cols-3">
+            <div><dt>Devolvido</dt><dd>{{ brl(financeiro.devolvidoCentavos) }}</dd></div>
+            <div><dt>Recebido líquido</dt><dd>{{ brl(financeiro.liquidoCentavos) }}</dd></div>
+            <div><dt>Falta devolver</dt><dd>{{ brl(financeiro.aDevolverCentavos) }}</dd></div>
+          </dl>
+        }
         @if (venda.resumo.situacao === 'Registrada' && !edicao && !pendente() && !armazenamentoInvalido()) {
           <button type="button" class="admin-button" (click)="editar(venda)" [disabled]="ocupado()">Editar venda</button>
         }
@@ -383,9 +390,9 @@
                   <p class="break-words sm:col-span-2">{{ item.nome }}</p>
                   <label class="grid gap-1">Quantidade <input class="min-w-0 rounded border p-2" type="number" min="1" max="2147483647" step="1"
                     [name]="'editarQuantidade-' + item.varianteId" [attr.name]="'editarQuantidade-' + item.varianteId"
-                    [(ngModel)]="item.quantidade" (ngModelChange)="confirmado = false" required /></label>
-                  <label class="grid gap-1">Preço unitário <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarPreco-' + (item.id ?? item.varianteId)" [attr.name]="'editarPreco-' + (item.id ?? item.varianteId)" [(ngModel)]="item.preco" required /></label>
-                  <label class="grid gap-1">Desconto do item <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarDesconto-' + (item.id ?? item.varianteId)" [attr.name]="'editarDesconto-' + (item.id ?? item.varianteId)" [(ngModel)]="item.desconto" required /></label>
+                    [(ngModel)]="item.quantidade" (ngModelChange)="confirmado = confirmaObrigacao = false" required /></label>
+                  <label class="grid gap-1">Preço unitário <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarPreco-' + (item.id ?? item.varianteId)" [attr.name]="'editarPreco-' + (item.id ?? item.varianteId)" [(ngModel)]="item.preco" (ngModelChange)="confirmaObrigacao = false" required /></label>
+                  <label class="grid gap-1">Desconto do item <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarDesconto-' + (item.id ?? item.varianteId)" [attr.name]="'editarDesconto-' + (item.id ?? item.varianteId)" [(ngModel)]="item.desconto" (ngModelChange)="confirmaObrigacao = false" required /></label>
                   <button type="button" class="admin-button self-end" [disabled]="rascunho.itens.length <= 1"
                     [attr.aria-label]="'Remover ' + item.nome" (click)="removerDaEdicao(item.varianteId)">Remover item</button>
                 </div>
@@ -416,8 +423,14 @@
                 <div class="space-y-1 sm:col-span-2" aria-live="polite">
                   <p>Original: {{ brl(venda.resumo.totalCentavos) }} · Corrigido: {{ brl(previa.total) }}</p>
                   <p>Já recebido: {{ brl(venda.resumo.recebidoCentavos) }} · Falta receber: {{ saldoCorrigido(previa.total, venda) }}</p>
-                  @if (saldoCorrigido(previa.total, venda) === '—') {
-                    <p role="alert">O total deve ser positivo e não pode ficar abaixo do valor já recebido.</p>
+                  <p>Devolvido: {{ brl(venda.financeiro?.devolvidoCentavos ?? '0') }} · Líquido recebido: {{ brl(liquido(venda)) }}</p>
+                  <p>Falta devolver após a correção: {{ brl(devolucaoPrevista(previa.total, venda)) }}</p>
+                  @if (exigeObrigacao(previa.total, venda)) {
+                    <p role="alert">O total ficou abaixo do valor já recebido líquido. A diferença ficará pendente de devolução.</p>
+                    <label class="flex gap-2">
+                      <input type="checkbox" name="confirmaObrigacaoEdicao" [(ngModel)]="confirmaObrigacao" />
+                      Confirmo o valor a devolver. Vou registrar a devolução quando ela acontecer.
+                    </label>
                   }
                 </div>
               } @else { <p role="alert">Confira os preços e descontos dos itens.</p> }
@@ -437,7 +450,7 @@
           @if (revisoes(); as historico) {
             @for (revisao of historico; track revisao.id) {
               <article class="space-y-1 rounded border p-2">
-                <h4 class="font-semibold">{{ revisao.tipo === 'Cancelamento' ? 'Cancelamento' : 'Correção comercial' }} · Revisão {{ revisao.numero }}</h4>
+                <h4 class="font-semibold">{{ rotuloRevisao(revisao.tipo) }} · Revisão {{ revisao.numero }}</h4>
                 <p>{{ revisao.registradaEmUtc | date:'dd/MM/yyyy HH:mm' }} · Responsável <span class="break-all">{{ revisao.autorId }}</span></p>
                 <p class="break-words">{{ revisao.motivo }}</p>
                 <ul>
@@ -496,12 +509,73 @@
               <li>
                 {{ civil(recebimento.data) }} · {{ rotuloMeio(recebimento.meio) }} ·
                 {{ brl(recebimento.valorCentavos) }}
+                @if (recebimento.invalidado) {
+                  <span> · {{ recebimento.substitutoId ? 'Substituído' : 'Invalidado' }}</span>
+                } @else if (!recebimento.vinculadoADevolucao && !edicao && !pendente() && !armazenamentoInvalido()) {
+                  <button type="button" class="admin-button" [disabled]="ocupado()" (click)="abrirAcao('corrigir-rec', recebimento)">Corrigir recebimento</button>
+                  <button type="button" class="admin-button" [disabled]="ocupado()" (click)="abrirAcao('invalidar', recebimento)">Invalidar registro incorreto</button>
+                }
               </li>
             } @empty {
               <li>Nenhum recebimento registrado.</li>
             }
           </ul>
         </section>
+        <section class="space-y-2" aria-label="Devoluções">
+          <h3 class="font-semibold">Devoluções realizadas</h3>
+          @for (devolucao of venda.devolucoes ?? []; track devolucao.id) {
+            <p>{{ civil(devolucao.data) }} · {{ rotuloMeio(devolucao.meio) }} · {{ brl(devolucao.valorCentavos) }}
+              @if (devolucao.referencia) { · {{ devolucao.referencia }} }
+            </p>
+          } @empty { <p>Nenhuma devolução registrada.</p> }
+          @if (venda.financeiro?.aDevolverCentavos && venda.financeiro.aDevolverCentavos !== '0' && !edicao && !pendente() && !armazenamentoInvalido()) {
+            <button type="button" class="admin-button" [disabled]="ocupado()" (click)="abrirAcao('devolver')">Registrar devolução</button>
+          }
+        </section>
+        @if ((acao === 'corrigir-rec' || acao === 'invalidar' || acao === 'devolver') && !pendente()) {
+          <form class="space-y-3 rounded-lg border p-3" (ngSubmit)="confirmarAcao()">
+            <h3 class="font-semibold">{{ acao === 'devolver' ? 'Registrar devolução realizada' : acao === 'invalidar' ? 'Invalidar recebimento' : 'Corrigir recebimento' }}</h3>
+            @if (acao === 'invalidar') {
+              <p>Esta ação corrige um registro inexistente, duplicado ou associado à venda errada. Ela não registra devolução de dinheiro.</p>
+            } @else {
+              <div class="grid min-w-0 gap-3 sm:grid-cols-3">
+                <label class="grid gap-1">Valor <input name="valorFinanceiro" appFormato="moeda" inputmode="numeric" [(ngModel)]="valor" required /></label>
+                <label class="grid gap-1">Data efetiva <input name="dataFinanceira" type="date" [(ngModel)]="dataRecebimento" required /></label>
+                <label class="grid gap-1">Meio de pagamento
+                  <select name="meioFinanceiro" [(ngModel)]="meio">
+                    @for (opcao of meios; track opcao) { <option [value]="opcao">{{ rotuloMeio(opcao) }}</option> }
+                  </select>
+                </label>
+              </div>
+            }
+            @if (acao === 'corrigir-rec' && alvoRecebimento?.data !== dataRecebimento) {
+              <label class="flex gap-2"><input name="confirmaPeriodo" type="checkbox" [(ngModel)]="confirmaPeriodo" />
+                Entendo que corrigir a data pode alterar valores de períodos já conferidos.
+              </label>
+            }
+            @if (acao === 'devolver') {
+              <label class="grid gap-1">Recebimento relacionado (opcional)
+                <select name="recebimentoDevolucao" [(ngModel)]="recebimentoDevolucao">
+                  <option value="">Vincular somente à venda</option>
+                  @for (registro of venda.recebimentos; track registro.id) {
+                    @if (!registro.invalidado) {
+                      <option [value]="registro.id">{{ civil(registro.data) }} · {{ brl(registro.valorCentavos) }}</option>
+                    }
+                  }
+                </select>
+              </label>
+              <label class="grid gap-1">Referência administrativa (opcional)
+                <input name="referenciaDevolucao" maxlength="120" [(ngModel)]="referenciaDevolucao" />
+              </label>
+            }
+            <label class="grid gap-1">Motivo <textarea name="motivoFinanceiro" maxlength="500" [(ngModel)]="motivo" required></textarea></label>
+            <label class="flex gap-2"><input name="confirmadoFinanceiro" type="checkbox" [(ngModel)]="confirmado" />
+              {{ acao === 'devolver' ? 'Confirmo que este dinheiro já foi devolvido.' : 'Conferi o registro e confirmo a correção.' }}
+            </label>
+            <button type="submit" class="admin-button" [disabled]="ocupado() || !confirmado || !motivo.trim()">Confirmar operação financeira</button>
+            <button type="button" class="admin-button" (click)="acao = null">Voltar sem salvar</button>
+          </form>
+        }
         @if (venda.resumo.situacao === 'Registrada' && !edicao && !pendente() && !armazenamentoInvalido()) {
           <div class="flex flex-wrap gap-3">
             @if (venda.resumo.saldoCentavos !== '0') {
@@ -514,7 +588,7 @@
                 Registrar recebimento
               </button>
             }
-            @if (!venda.recebimentos.length) {
+            @if (venda.resumo.situacao === 'Registrada') {
               <button
                 type="button"
                 class="min-h-11 text-red-900 underline focus-visible:outline-2"
@@ -525,7 +599,7 @@
               </button>
             }
           </div>
-          @if (acao) {
+          @if (acao === 'receber' || acao === 'cancelar') {
             <form
               (ngSubmit)="confirmarAcao()"
               class="space-y-3 rounded-lg border border-slate-300 p-3"
@@ -573,6 +647,24 @@
                   Cancelar reverte a venda e tenta devolver as unidades aos lotes originais. Se o
                   estoque não puder ser restaurado com segurança, a venda permanece registrada.
                 </p>
+                <label class="grid gap-1">O que aconteceu com esta venda?
+                  <select name="tipoCancelamento" [(ngModel)]="tipoCancelamento" required>
+                    <option value="">Selecione</option>
+                    <option value="RegistroIncorreto" [disabled]="venda.resumo.recebidoCentavos !== '0'">Foi registrada incorretamente</option>
+                    <option value="VendaReal">A venda aconteceu e será cancelada</option>
+                  </select>
+                </label>
+                @if (tipoCancelamento === 'VendaReal') {
+                  <label class="flex gap-2"><input type="checkbox" name="retornoFisico" [(ngModel)]="retornoFisico" />
+                    Os produtos não foram entregues ou voltaram em condições de revenda.
+                  </label>
+                  @if (liquido(venda) > 0) {
+                    <p>Após cancelar, faltará devolver {{ brl(liquido(venda)) }}.</p>
+                    <label class="flex gap-2"><input type="checkbox" name="confirmaObrigacaoCancelamento" [(ngModel)]="confirmaObrigacao" />
+                      Confirmo o valor a devolver. A devolução será registrada separadamente.
+                    </label>
+                  }
+                }
                 <label class="grid gap-1"
                   >Motivo do cancelamento
                   <textarea

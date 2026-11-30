@@ -11,18 +11,30 @@ namespace Xaquiamuni.Infraestrutura.Persistencia;
 public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendasExternas
 {
     private IQueryable<VendaExterna> VendasComDetalhes() => _dbContext.Set<VendaExterna>()
-        .Include(v => v.Itens).Include(v => v.Recebimentos).AsSingleQuery();
+        .Include(v => v.Itens).Include(v => v.Recebimentos).Include(v => v.Correcoes).Include(v => v.Devolucoes).AsSplitQuery();
 
     public async Task<IReadOnlyList<ResumoVendaExterna>> ListarAsync(CanalVendaExterna? canal,
         SituacaoVendaExterna? situacao, string? pagamento, int pagina, CancellationToken ct)
     {
-        var vendas = await _dbContext.Set<VendaExterna>().AsNoTracking().Include(v => v.Recebimentos)
-            .Where(v => (!canal.HasValue || v.Canal == canal) && (!situacao.HasValue || v.Situacao == situacao))
-            .Where(v => pagamento == null || (v.Situacao == SituacaoVendaExterna.Registrada &&
-                (pagamento == "Pendente" ? !v.Recebimentos.Any() :
-                 pagamento == "Paga" ? v.Recebimentos.Sum(r => r.ValorCentavos) == v.TotalCentavos :
-                 v.Recebimentos.Any() && v.Recebimentos.Sum(r => r.ValorCentavos) < v.TotalCentavos)))
-            .OrderByDescending(v => v.DataVenda).ThenByDescending(v => v.Id)
+        var consulta = _dbContext.Set<VendaExterna>().AsNoTracking()
+            .Where(v => (!canal.HasValue || v.Canal == canal) && (!situacao.HasValue || v.Situacao == situacao));
+        if (pagamento is not null)
+        {
+            var valores = consulta.Select(v => new
+            {
+                Venda = v,
+                Liquido = v.Recebimentos.Where(r => !v.Correcoes.Any(c => c.RecebimentoId == r.Id))
+                    .Sum(r => r.ValorCentavos) - v.Devolucoes.Sum(d => d.ValorCentavos),
+            });
+            consulta = (pagamento == "ADevolver"
+                ? valores.Where(x => x.Liquido > (x.Venda.Situacao == SituacaoVendaExterna.Cancelada ? 0 : x.Venda.TotalCentavos))
+                : valores.Where(x => x.Venda.Situacao == SituacaoVendaExterna.Registrada &&
+                    (pagamento == "Paga" ? x.Liquido == x.Venda.TotalCentavos :
+                     pagamento == "Pendente" ? x.Liquido == 0 : x.Liquido > 0 && x.Liquido < x.Venda.TotalCentavos)))
+                .Select(x => x.Venda);
+        }
+        var vendas = await consulta.Include(v => v.Recebimentos).Include(v => v.Correcoes).Include(v => v.Devolucoes)
+            .AsSplitQuery().OrderByDescending(v => v.DataVenda).ThenByDescending(v => v.Id)
             .Skip((pagina - 1) * 50).Take(50).ToListAsync(ct);
         return vendas.Select(v => ResumoVendaExterna.De(v) with { Comprador = v.Comprador }).ToArray();
     }
@@ -38,11 +50,9 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
         return new(ResumoVendaExterna.De(venda), venda.Comprador, venda.DescricaoCanal, venda.Vencimento,
             venda.ResponsavelId, venda.CriadaEmUtc, venda.CanceladaPorId, venda.CanceladaEmUtc, venda.MotivoCancelamento,
             venda.Itens.Where(i => i.Vigente).OrderBy(i => i.Id).Select(DetalharItem).ToArray(),
-            venda.Recebimentos.OrderBy(r => r.RegistradoEmUtc).ThenBy(r => r.Id)
-                .Select(r => new RecebimentoVendaExternaDetalhe(r.Id, r.Data, r.Meio.ToString(), r.ValorCentavos,
-                    r.ResponsavelId, r.RegistradoEmUtc)).ToArray(),
+            DetalharRecebimentos(venda),
             baixas.Select(b => new BaixaVendaExternaDetalhe(b.ItemId, b.LoteId, b.MovimentoId, b.Quantidade,
-                b.MovimentoCancelamentoId)).ToArray()) { TemCorrecoes = temCorrecoes,
+                b.MovimentoCancelamentoId)).ToArray()) { TemCorrecoes = temCorrecoes, Financeiro = SituacaoFinanceiraVendaExterna.De(venda), Devolucoes = DetalharDevolucoes(venda),
             ItensHistoricos = venda.Itens.Where(i => !i.Vigente).OrderBy(i => i.Id).Select(DetalharItem).ToArray() };
     }
 
@@ -97,7 +107,7 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
             var anterior = venda!.Versao;
             if (venda.Corrigir(LerEnum<CanalVendaExterna>(input.Canal), input.DescricaoCanal, input.DataVenda,
                 input.Comprador, input.Vencimento, input.Itens.ToDictionary(i => i.Id,
-                    i => (i.PrecoUnitarioCentavos!.Value, i.DescontoCentavos!.Value))))
+                    i => (i.PrecoUnitarioCentavos!.Value, i.DescontoCentavos!.Value)), input.ConfirmaObrigacao))
                 await RegistrarRevisaoAsync(venda, anterior, "EdicaoComercial", motivo, autor, agora, antes, ct);
             return venda;
         }, ct, versao);
@@ -105,9 +115,14 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
     private static EstadoComercialVendaExterna Capturar(VendaExterna venda)
     {
         var resumo = ResumoVendaExterna.De(venda);
-        return new(2, venda.DataVenda, resumo.Canal, venda.DescricaoCanal, venda.Comprador, venda.Vencimento,
+        return new(3, venda.DataVenda, resumo.Canal, venda.DescricaoCanal, venda.Comprador, venda.Vencimento,
             resumo.Situacao, resumo.TotalCentavos, resumo.RecebidoCentavos, resumo.SaldoCentavos,
-            venda.Itens.Where(i => i.Vigente).OrderBy(i => i.Id).Select(DetalharItem).ToArray());
+            venda.Itens.Where(i => i.Vigente).OrderBy(i => i.Id).Select(DetalharItem).ToArray())
+        {
+            Financeiro = SituacaoFinanceiraVendaExterna.De(venda),
+            Recebimentos = DetalharRecebimentos(venda),
+            Devolucoes = DetalharDevolucoes(venda),
+        };
     }
 
     private static ItemVendaExternaDetalhe DetalharItem(ItemVendaExterna i) =>
@@ -117,6 +132,7 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
     private async Task RegistrarRevisaoAsync(VendaExterna venda, Guid anterior, string tipo, string motivo,
         Guid autor, DateTimeOffset agora, EstadoComercialVendaExterna antes, CancellationToken ct, Guid? id = null)
     {
+        venda.AtualizarOrigemObrigacao(agora);
         var ultima = await _dbContext.Set<RevisaoVendaExterna>().Where(r => r.VendaId == venda.Id)
             .MaxAsync(r => (int?)r.Numero, ct) ?? 0;
         _dbContext.Add(new RevisaoVendaExterna(id ?? Guid.NewGuid(), venda.Id, checked(ultima + 1), tipo, anterior,
@@ -178,7 +194,13 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
             agora = await _dbContext.ObterAgoraReservasUtcAsync(ct);
             var antes = Capturar(venda);
             var anterior = venda.Versao;
-            venda.Cancelar(input.Motivo, autor, agora);
+            if (input.Tipo is not (null or "RegistroIncorreto" or "VendaReal"))
+                throw new ArgumentException("Informe o tipo de cancelamento.");
+            if (input.Tipo == "VendaReal" && !input.RetornoFisicoConfirmado)
+                throw new InvalidOperationException("Confirme que os produtos nao sairam ou retornaram em condicoes de revenda.");
+            if (venda.RecebidoCentavos > 0 && input.Tipo != "VendaReal")
+                throw new InvalidOperationException("Trate os recebimentos incorretos ou confirme o cancelamento de uma venda real.");
+            venda.Cancelar(MotivoFinanceiro(input.Motivo, true), autor, agora, input.RetornoFisicoConfirmado, input.ConfirmaObrigacao);
             var revisao = Guid.NewGuid();
             var estoque = await CarregarBaixasVendaAsync(venda, ct);
             foreach (var item in itens)

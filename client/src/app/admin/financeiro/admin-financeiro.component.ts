@@ -35,6 +35,7 @@ import {
 import { AdminWorkspaceComponent } from '../admin-workspace.component';
 import { AdminMovimentacoesFinanceirasComponent } from './admin-movimentacoes-financeiras.component';
 import { AdminContasEmAbertoComponent } from './admin-contas-em-aberto.component';
+import { AdminDevolucoesPendentesComponent } from './admin-devolucoes-pendentes.component';
 import { AdminVisaoFinanceiraComponent } from './admin-visao-financeira.component';
 import { decimalEscalado, decimalTexto, exibirReais } from '../compras/compra-decimais';
 import { dataCivilValida } from '../compras/recebimento-pendente';
@@ -101,7 +102,7 @@ function tentativaIntegra(tentativa: TentativaFinanceira): boolean {
 }
 
 @Component({
-  imports: [FormatoInputDirective,
+  imports: [FormatoInputDirective, AdminDevolucoesPendentesComponent,
     AdminWorkspaceComponent,
     FormsModule,
     DatePipe,

@@ -10,6 +10,8 @@ public sealed class VendaExterna
 {
     private readonly List<ItemVendaExterna> _itens = [];
     private readonly List<RecebimentoVendaExterna> _recebimentos = [];
+    private readonly List<CorrecaoRecebimentoVendaExterna> _correcoes = [];
+    private readonly List<DevolucaoVendaExterna> _devolucoes = [];
     public Guid Id { get; private set; }
     public CanalVendaExterna Canal { get; private set; }
     public string? DescricaoCanal { get; private set; }
@@ -26,10 +28,70 @@ public sealed class VendaExterna
     public string? MotivoCancelamento { get; private set; }
     public IReadOnlyList<ItemVendaExterna> Itens => _itens.AsReadOnly();
     public IReadOnlyList<RecebimentoVendaExterna> Recebimentos => _recebimentos.AsReadOnly();
-    public long RecebidoCentavos => _recebimentos.Sum(r => r.ValorCentavos);
-    public long SaldoCentavos => Situacao == SituacaoVendaExterna.Cancelada ? 0 : TotalCentavos - RecebidoCentavos;
-    public string SituacaoPagamento => Situacao == SituacaoVendaExterna.Cancelada ? "Cancelada" :
-        SaldoCentavos == 0 ? "Paga" : RecebidoCentavos == 0 ? "Pendente" : "Parcial";
+    public IReadOnlyList<CorrecaoRecebimentoVendaExterna> Correcoes => _correcoes.AsReadOnly();
+    public IReadOnlyList<DevolucaoVendaExterna> Devolucoes => _devolucoes.AsReadOnly();
+    public DateTimeOffset? ObrigacaoDesdeUtc { get; private set; }
+    private IEnumerable<RecebimentoVendaExterna> Vigentes =>
+        _recebimentos.Where(r => !_correcoes.Any(c => c.RecebimentoId == r.Id));
+    public long RecebidoCentavos => Vigentes.Sum(r => r.ValorCentavos);
+    public long DevolvidoCentavos => _devolucoes.Sum(r => r.ValorCentavos);
+    public long LiquidoRecebidoCentavos => RecebidoCentavos - DevolvidoCentavos;
+    private long CobrancaCentavos => Situacao == SituacaoVendaExterna.Cancelada ? 0 : TotalCentavos;
+    public long SaldoCentavos => Math.Max(0, CobrancaCentavos - LiquidoRecebidoCentavos);
+    public long ADevolverCentavos => Math.Max(0, LiquidoRecebidoCentavos - CobrancaCentavos);
+    public string SituacaoPagamento => ADevolverCentavos > 0 ? "ADevolver" :
+        Situacao == SituacaoVendaExterna.Cancelada ? "Cancelada" :
+        SaldoCentavos == 0 ? "Paga" : LiquidoRecebidoCentavos == 0 ? "Pendente" : "Parcial";
+
+    public void AtualizarOrigemObrigacao(DateTimeOffset agora) =>
+        ObrigacaoDesdeUtc = ADevolverCentavos > 0 ? ObrigacaoDesdeUtc ?? agora.ToUniversalTime() : null;
+
+    public CorrecaoRecebimentoVendaExterna CorrigirRecebimento(Guid recebimentoId, long? valor, DateOnly data,
+        MeioRecebimentoVendaExterna meio, Guid autor, Guid chave, DateTimeOffset agora, Guid revisaoId)
+    {
+        var original = Vigentes.SingleOrDefault(r => r.Id == recebimentoId)
+            ?? throw new InvalidOperationException("O recebimento não está mais vigente.");
+        if (valor.HasValue && (valor <= 0 || data < DataVenda || !Enum.IsDefined(meio)))
+            throw new ArgumentException("Confira valor, data e meio do recebimento.");
+        if (_devolucoes.Any(d => d.RecebimentoId == original.Id))
+            throw new InvalidOperationException("Esse recebimento está ligado a uma devolução já registrada.");
+        var restantes = Vigentes.Where(r => r.Id != original.Id).ToArray();
+        var novoTotal = checked(restantes.Sum(r => r.ValorCentavos) + (valor ?? 0));
+        foreach (var dia in _devolucoes.Select(d => d.Data).Distinct())
+        {
+            var disponivel = checked(restantes.Where(r => r.Data <= dia).Sum(r => r.ValorCentavos)
+                + (valor.HasValue && data <= dia ? valor.Value : 0));
+            if (disponivel < _devolucoes.Where(d => d.Data <= dia).Sum(d => d.ValorCentavos))
+                throw new InvalidOperationException("A correção comprometeria uma devolução já registrada.");
+        }
+        if (Situacao == SituacaoVendaExterna.Registrada && novoTotal - DevolvidoCentavos < TotalCentavos && Comprador is null)
+            throw new ArgumentException("Informe o comprador da venda antes de abrir um saldo a receber.");
+        var substituto = valor.HasValue ? new RecebimentoVendaExterna(Id, valor.Value, data, meio, autor, chave,
+            agora.ToUniversalTime()) : null;
+        if (substituto is not null) _recebimentos.Add(substituto);
+        var correcao = new CorrecaoRecebimentoVendaExterna(original.Id, Id, substituto?.Id, revisaoId);
+        _correcoes.Add(correcao);
+        Versao = Guid.NewGuid();
+        return correcao;
+    }
+
+    public DevolucaoVendaExterna Devolver(long valor, DateOnly data, MeioRecebimentoVendaExterna meio,
+        Guid? recebimentoId, string? referencia, Guid revisaoId)
+    {
+        if (valor <= 0 || valor > ADevolverCentavos || data < DataVenda || !Enum.IsDefined(meio)
+            || Vigentes.Any(r => r.Data > data) || _devolucoes.Any(d => d.Data > data))
+            throw new ArgumentException("Confira a data e o valor pendente de devolução.");
+        if (recebimentoId is { } id)
+        {
+            var recebido = Vigentes.SingleOrDefault(r => r.Id == id);
+            if (recebido is null || valor > recebido.ValorCentavos - _devolucoes.Where(d => d.RecebimentoId == id).Sum(d => d.ValorCentavos))
+                throw new ArgumentException("Confira o recebimento vinculado à devolução.");
+        }
+        var devolucao = new DevolucaoVendaExterna(Guid.NewGuid(), Id, valor, data, meio, recebimentoId, Texto(referencia, 120), revisaoId);
+        _devolucoes.Add(devolucao);
+        Versao = Guid.NewGuid();
+        return devolucao;
+    }
 
     private VendaExterna() { }
 
@@ -75,17 +137,17 @@ public sealed class VendaExterna
     }
 
     public bool Corrigir(CanalVendaExterna canal, string? descricao, DateOnly data, string? comprador,
-        DateOnly? vencimento, IReadOnlyDictionary<Guid, (long Preco, long Desconto)> valores)
+        DateOnly? vencimento, IReadOnlyDictionary<Guid, (long Preco, long Desconto)> valores, bool confirmaObrigacao = false)
     {
         var vigentes = _itens.Where(i => i.Vigente).ToArray();
         if (valores.Count != vigentes.Length || vigentes.Any(i => !valores.ContainsKey(i.Id)))
             throw new ArgumentException("Informe os valores de todos os itens vigentes.");
         return CorrigirItens(canal, descricao, data, comprador, vencimento,
-            vigentes.Select(i => (i, i.Quantidade, valores[i.Id].Preco, valores[i.Id].Desconto)).ToArray());
+            vigentes.Select(i => (i, i.Quantidade, valores[i.Id].Preco, valores[i.Id].Desconto)).ToArray(), confirmaObrigacao);
     }
 
     public bool CorrigirItens(CanalVendaExterna canal, string? descricao, DateOnly data, string? comprador,
-        DateOnly? vencimento, IReadOnlyList<(ItemVendaExterna Item, int Quantidade, long Preco, long Desconto)> linhas)
+        DateOnly? vencimento, IReadOnlyList<(ItemVendaExterna Item, int Quantidade, long Preco, long Desconto)> linhas, bool confirmaObrigacao = false)
     {
         if (Situacao != SituacaoVendaExterna.Registrada)
             throw new InvalidOperationException("A venda cancelada não pode ser corrigida.");
@@ -98,9 +160,11 @@ public sealed class VendaExterna
             || linhas.Select(l => l.Item.VarianteId).Distinct().Count() != linhas.Count)
             throw new ArgumentException("Informe de um a 50 itens, com uma linha por variante.");
         var total = linhas.Sum(l => ItemVendaExterna.CalcularSubtotal(l.Quantidade, l.Preco, l.Desconto));
-        if (total <= 0 || total < RecebidoCentavos)
-            throw new ArgumentException("O total deve ser positivo e não pode ficar abaixo do valor já recebido.");
-        if (total > RecebidoCentavos && comprador is null)
+        if (total <= 0)
+            throw new ArgumentException("O total da venda deve ser positivo.");
+        if (Math.Max(0, LiquidoRecebidoCentavos - total) > ADevolverCentavos && !confirmaObrigacao)
+            throw new ArgumentException("Confirme o valor que precisa ser devolvido. A devolucao deve ser registrada separadamente.");
+        if (total > LiquidoRecebidoCentavos && comprador is null)
             throw new ArgumentException("Informe o comprador para a venda com saldo a receber.");
         if (Canal == canal && DescricaoCanal == descricao && DataVenda == data && Comprador == comprador
             && Vencimento == vencimento && _itens.Count(i => i.Vigente) == linhas.Count
@@ -126,10 +190,12 @@ public sealed class VendaExterna
         return true;
     }
 
-    public void Cancelar(string? motivo, Guid autor, DateTimeOffset agora)
+    public void Cancelar(string? motivo, Guid autor, DateTimeOffset agora, bool retornoConfirmado = false, bool confirmaObrigacao = false)
     {
-        if (Situacao != SituacaoVendaExterna.Registrada || _recebimentos.Count != 0)
-            throw new InvalidOperationException("Somente vendas registradas sem recebimentos podem ser canceladas.");
+        if (Situacao != SituacaoVendaExterna.Registrada)
+            throw new InvalidOperationException("A venda ja foi cancelada.");
+        if (RecebidoCentavos > 0 && (!retornoConfirmado || (LiquidoRecebidoCentavos > 0 && !confirmaObrigacao)))
+            throw new InvalidOperationException("Confirme as condicoes dos produtos e o valor a devolver antes de cancelar.");
         MotivoCancelamento = Texto(motivo, 500) ?? throw new ArgumentException("Informe o motivo do cancelamento.");
         CanceladaPorId = autor;
         CanceladaEmUtc = agora.ToUniversalTime();
@@ -144,6 +210,10 @@ public sealed class VendaExterna
         return texto.Length <= limite ? texto : throw new ArgumentException($"O texto deve ter até {limite} caracteres.");
     }
 }
+
+public sealed record CorrecaoRecebimentoVendaExterna(Guid RecebimentoId, Guid VendaId, Guid? SubstitutoId, Guid RevisaoId);
+public sealed record DevolucaoVendaExterna(Guid Id, Guid VendaId, long ValorCentavos, DateOnly Data,
+    MeioRecebimentoVendaExterna Meio, Guid? RecebimentoId, string? Referencia, Guid RevisaoId);
 
 public sealed class ItemVendaExterna
 {

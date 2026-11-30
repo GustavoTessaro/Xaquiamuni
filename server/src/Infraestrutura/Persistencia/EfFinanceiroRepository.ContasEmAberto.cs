@@ -54,7 +54,8 @@ public sealed partial class EfFinanceiroRepository
             {
                 Id = v.Id, Origem = OrigemConta.VendaExterna, Direcao = DirecaoConta.AReceber,
                 Descricao = "Venda externa", Contraparte = v.Comprador,
-                Valor = v.TotalCentavos - v.Recebimentos.Sum(r => r.ValorCentavos), Vencimento = v.Vencimento
+                Valor = v.TotalCentavos - (v.Recebimentos.Where(r => !v.Correcoes.Any(c => c.RecebimentoId == r.Id))
+                    .Sum(r => r.ValorCentavos) - v.Devolucoes.Sum(d => d.ValorCentavos)), Vencimento = v.Vencimento
             });
         return manuais.Concat(compras).Concat(vendas).Where(x => x.Valor > 0)
             .Select(conta => new ContaClassificada

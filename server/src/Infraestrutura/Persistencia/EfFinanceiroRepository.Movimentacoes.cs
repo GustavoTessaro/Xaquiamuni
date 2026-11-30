@@ -39,13 +39,17 @@ public sealed partial class EfFinanceiroRepository
             });
 
         var vendas = from r in db.Set<RecebimentoVendaExterna>().AsNoTracking()
-                     join v in db.Set<VendaExterna>() on r.VendaId equals v.Id
-                     where v.Situacao == SituacaoVendaExterna.Registrada
+                     where !db.Set<CorrecaoRecebimentoVendaExterna>().Any(c => c.RecebimentoId == r.Id)
                      select new LinhaCaixa
                      {
                          EventoId = r.Id, RecursoId = r.VendaId, Origem = Origem.VendaExterna, Tipo = Tipo.Entrada,
                          Data = r.Data, Valor = r.ValorCentavos, Descricao = null, Meio = r.Meio.ToString()
                      };
+        var devolucoes = db.Set<DevolucaoVendaExterna>().AsNoTracking().Select(d => new LinhaCaixa
+        {
+            EventoId = d.Id, RecursoId = d.VendaId, Origem = Origem.VendaExterna, Tipo = Tipo.Saida,
+            Data = d.Data, Valor = d.ValorCentavos, Descricao = "Devolução de venda externa", Meio = d.Meio.ToString()
+        });
 
         var fornecedores = Pagamentos.AsNoTracking().Select(p => new LinhaCaixa
         {
@@ -61,7 +65,7 @@ public sealed partial class EfFinanceiroRepository
                 Data = l.Data!.Value, Valor = l.ValorCentavos, Descricao = l.Descricao, Meio = l.Meio!.Value.ToString()
             });
 
-        return pedidos.Concat(vendas).Concat(fornecedores).Concat(manuais);
+        return pedidos.Concat(vendas).Concat(devolucoes).Concat(fornecedores).Concat(manuais);
     }
 
     private static IQueryable<LinhaCaixa> NoPeriodo(IQueryable<LinhaCaixa> movimentos, DateOnly? inicio, DateOnly? fim)

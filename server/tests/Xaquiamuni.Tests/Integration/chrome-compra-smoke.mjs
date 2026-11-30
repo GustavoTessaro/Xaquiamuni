@@ -1984,6 +1984,8 @@ try {
     await acaoVenda('Cancelar venda');
     await waitFor(() => a.ev("!!document.querySelector('textarea[name=motivo]')"), 'Formulário de cancelamento');
     await a.ev(`(() => {
+      const tipo = document.querySelector('[name=tipoCancelamento]');
+      tipo.value = 'RegistroIncorreto'; tipo.dispatchEvent(new Event('change', {bubbles:true}));
       const campo = document.querySelector('[name=motivo]');
       campo.value = 'Registro de teste indevido';
       campo.dispatchEvent(new Event('input', {bubbles:true}));
@@ -2217,6 +2219,84 @@ try {
     }
     console.log('E: ontem, hoje, +3 e +4 pela data operacional da API; cartões conciliados entre Financeiro e Dashboard.');
 
+    const telaVendaComRecebimento = '/admin/vendas-externas/' + vendaId;
+    const saldoDevolver = async valor => waitFor(() => a.ev(`[...document.querySelectorAll('main dt')].some(dt =>
+        dt.textContent.trim() === 'Falta devolver' && dt.nextElementSibling.textContent.includes(${JSON.stringify(valor)}))`),
+      'Obrigação de devolução de ' + valor);
+    const preencherFinanceiroVenda = async (valor, motivo) => {
+      await waitFor(() => a.ev("!!document.querySelector('[name=motivoFinanceiro]')"), 'Formulário financeiro da venda');
+      await preencherConta({ ...(valor ? { valorFinanceiro: valor } : {}), motivoFinanceiro: motivo });
+      await a.ev("document.querySelector('[name=confirmadoFinanceiro]').click()");
+      await acaoVenda('Confirmar operação financeira');
+      await waitFor(() => a.ev("document.querySelector('main')?.textContent.includes('Operação confirmada.') && !document.querySelector('[name=motivoFinanceiro]')"),
+        'Operação financeira registrada');
+    };
+    await a.ir(telaVendaComRecebimento);
+    await acaoVenda('Corrigir recebimento');
+    await preencherFinanceiroVenda('600', 'Valor do comprovante conferido');
+    await saldoDevolver('1,00');
+    await acaoVenda('Invalidar registro incorreto');
+    await preencherFinanceiroVenda(null, 'Registro ligado à venda errada');
+    assert.deepEqual(await movimentos(vendaId), []);
+    await acaoVenda('Registrar recebimento');
+    await waitFor(() => a.ev("!!document.querySelector('[name=valorPosterior]')"), 'Formulário de novo recebimento');
+    await preencherConta({ valorPosterior: '500' });
+    await a.ev("document.querySelector('[name=confirmado]').click()");
+    await acaoVenda('Confirmar recebimento');
+    await waitFor(() => a.ev("document.querySelector('main')?.textContent.includes('Operação confirmada.') && !document.querySelector('[name=valorPosterior]')"),
+      'Novo recebimento confirmado');
+    for (const width of [375,1280]) {
+      await call('Emulation.setDeviceMetricsOverride', {width,height:900,mobile:false,deviceScaleFactor:1}, a.sessionId);
+      await acaoVenda('Editar venda');
+      await waitFor(() => a.ev(`(() => {
+        const campo = document.querySelector('input[name^=editarPreco-]:enabled');
+        campo?.focus();
+        return campo && document.activeElement === campo;
+      })()`), 'Foco no preço da edição');
+      const estadoCampo = await a.ev(`(() => {
+        const p=document.querySelector('input[name^=editarPreco-]');
+        const d=document.querySelector('input[name^=editarDesconto-]');
+        p.value='400'; d.value='0';
+        for(const input of [p,d]) input.dispatchEvent(new Event('input',{bubbles:true}));
+        return { preco:p.value.replace(/\u00a0/g, ' '), foco:document.activeElement===p, largura:document.documentElement.scrollWidth<=innerWidth };
+      })()`);
+      assert.deepEqual(estadoCampo, { preco:'R$ 4,00', foco:true, largura:true });
+      if(width===375) {
+        await acaoVenda('Voltar sem salvar');
+        await a.ev("document.querySelector('.admin-theme-toggle').click()");
+      }
+    }
+    await preencherConta({ editarMotivo: 'Valor de venda corrigido' });
+    await a.ev("document.querySelector('[name=confirmaObrigacaoEdicao]').click(); document.querySelector('[name=confirmarEdicao]').click()");
+    await acaoVenda('Salvar correção');
+    await saldoDevolver('1,00');
+    await a.ir('/admin/financeiro?secao=contas');
+    await acaoVenda('Consultar devoluções pendentes');
+    await waitFor(() => a.ev(`!!document.querySelector('app-admin-devolucoes-pendentes a[href="${telaVendaComRecebimento}"]')`),
+      'Venda encontrada no financeiro por obrigação pendente');
+    await a.ir(telaVendaComRecebimento);
+    await acaoVenda('Registrar devolução');
+    await preencherFinanceiroVenda('50', 'Primeira parte devolvida');
+    await saldoDevolver('0,50');
+    await acaoVenda('Registrar devolução');
+    await preencherFinanceiroVenda('50', 'Segunda parte devolvida');
+    await saldoDevolver('0,00');
+    await acaoVenda('Cancelar venda');
+    await waitFor(() => a.ev("!!document.querySelector('[name=tipoCancelamento]')"), 'Classificação do cancelamento');
+    await preencherConta({ tipoCancelamento: 'VendaReal', motivo: 'Produtos voltaram fisicamente' });
+    await waitFor(() => a.ev("!!document.querySelector('[name=retornoFisico]')"), 'Confirmação física');
+    await a.ev(`for(const nome of ['retornoFisico','confirmaObrigacaoCancelamento','confirmado'])
+      document.querySelector('[name='+nome+']').click()`);
+    await acaoVenda('Confirmar cancelamento');
+    await saldoDevolver('4,00');
+    await acaoVenda('Registrar devolução');
+    await preencherFinanceiroVenda('400', 'Devolução final realizada');
+    await saldoDevolver('0,00');
+    await acaoVenda('Consultar histórico');
+    await waitFor(() => a.ev("document.querySelector('main')?.textContent.includes('Recebimento invalidado') && document.querySelector('main')?.textContent.includes('Devolução final realizada')"),
+      'Histórico financeiro de correção, invalidação e devoluções');
+    assert.equal((await movimentos(vendaId)).reduce((s,m)=>s+BigInt(m.valorCentavos)*(m.tipo==='Entrada'?1n:-1n),0n),0n);
+    console.log('Venda externa: correção, invalidação, obrigação, devoluções e cancelamento pago conciliados em Chrome.');
   }
 
   if (dados.varianteAuditoria) {

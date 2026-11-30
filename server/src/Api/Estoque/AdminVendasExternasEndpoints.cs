@@ -20,6 +20,9 @@ public static class AdminVendasExternasEndpoints
             return next(context);
         });
         group.MapGet("", ListarAsync);
+        group.MapGet("/devolucoes-pendentes", async Task<IResult> (int? pagina, IGerenciarVendasExternas vendas, CancellationToken ct) =>
+            pagina is < 1 or > 10000 ? Invalida("Confira a página.") :
+                Results.Ok(await vendas.ListarDevolucoesPendentesAsync(pagina ?? 1, ct)));
         group.MapGet("/{id:guid}", async Task<IResult> (Guid id, IGerenciarVendasExternas vendas, CancellationToken ct) =>
             await vendas.ConsultarAsync(id, ct) is { } venda ? Results.Ok(venda) : Results.NotFound());
         group.MapGet("/{id:guid}/historico", async Task<IResult> (Guid id, int? pagina,
@@ -32,7 +35,8 @@ public static class AdminVendasExternasEndpoints
         group.MapGet("/tentativas/{chave:guid}", async Task<IResult> (Guid chave, string? operacao, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
         {
             if (!Autor(ctx, out var autor)) return Results.Forbid();
-            if (operacao is not (null or "criar" or "receber" or "cancelar" or "editar")) return Invalida("Informe uma operação válida.");
+            if (operacao is not (null or "criar" or "receber" or "cancelar" or "editar" or "corrigir-rec" or "invalidar" or "devolver"))
+                return Invalida("Informe uma operação válida.");
             return await vendas.ConsultarTentativaAsync(autor, chave, operacao ?? "criar", ct) is { } venda ? Results.Ok(venda) : Results.NotFound();
         });
         group.MapPost("", (CriarVendaExternaInput input, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
@@ -44,6 +48,18 @@ public static class AdminVendasExternasEndpoints
         group.MapPost("/{id:guid}/cancelar", (Guid id, CancelarVendaExternaInput input, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
             OperarVersionadoAsync(ctx, (autor, chave, versao) => vendas.CancelarAsync(id, input, autor, chave, ct, versao)))
             .RequireXaquiamuniAntiforgery();
+        group.MapPost("/{id:guid}/recebimentos/{recebimento:guid}/corrigir", (Guid id, Guid recebimento,
+            CorrigirRecebimentoExternoInput input, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
+            OperarVersionadoAsync(ctx, (autor, chave, versao) => vendas.CorrigirRecebimentoAsync(id, recebimento, input, autor, chave, versao, ct)))
+            .RequireXaquiamuniAntiforgery();
+        group.MapPost("/{id:guid}/recebimentos/{recebimento:guid}/invalidar", (Guid id, Guid recebimento,
+            InvalidarRecebimentoExternoInput input, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
+            OperarVersionadoAsync(ctx, (autor, chave, versao) => vendas.InvalidarRecebimentoAsync(id, recebimento, input, autor, chave, versao, ct)))
+            .RequireXaquiamuniAntiforgery();
+        group.MapPost("/{id:guid}/devolucoes", (Guid id, DevolverVendaExternaInput input, HttpContext ctx,
+            IGerenciarVendasExternas vendas, CancellationToken ct) =>
+            OperarVersionadoAsync(ctx, (autor, chave, versao) => vendas.DevolverAsync(id, input, autor, chave, versao, ct)))
+            .RequireXaquiamuniAntiforgery();
         group.MapPatch("/{id:guid}", (Guid id, CorrigirVendaExternaInput input, HttpContext ctx, IGerenciarVendasExternas vendas, CancellationToken ct) =>
             OperarVersionadoAsync(ctx, (autor, chave, versao) => vendas.CorrigirAsync(id, input, autor, chave, versao, ct)))
             .RequireXaquiamuniAntiforgery();
@@ -53,7 +69,7 @@ public static class AdminVendasExternasEndpoints
         IGerenciarVendasExternas vendas, CancellationToken ct)
     {
         if (!Filtro(canal, out CanalVendaExterna? filtroCanal) || !Filtro(situacao, out SituacaoVendaExterna? filtroSituacao)
-            || pagamento is not (null or "Pendente" or "Parcial" or "Paga") || pagina is < 1 or > 10000)
+            || pagamento is not (null or "Pendente" or "Parcial" or "Paga" or "ADevolver") || pagina is < 1 or > 10000)
             return Invalida("Confira canal, situação e página.");
         return Results.Ok(await vendas.ListarAsync(filtroCanal, filtroSituacao, pagamento, pagina ?? 1, ct));
     }

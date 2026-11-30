@@ -45,7 +45,7 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository
         var antes = Capturar(venda);
         var anterior = venda.Versao;
         if (!venda.CorrigirItens(LerEnum<CanalVendaExterna>(input.Canal), input.DescricaoCanal, input.DataVenda,
-            input.Comprador, input.Vencimento, linhas)) return venda;
+            input.Comprador, input.Vencimento, linhas, input.ConfirmaObrigacao)) return venda;
 
         _dbContext.AddRange(linhas.Where(l => !vigentes.ContainsKey(l.Item.Id)).Select(l => l.Item));
         var revisao = Guid.NewGuid();

@@ -120,6 +120,7 @@
 
     @if (secao === 'contas' && sessaoConfirmada) {
       <app-admin-contas-em-aberto (abrir)="abrirConta($event)" />
+      <app-admin-devolucoes-pendentes />
     }
 
     @if (secao === 'lancamentos') {

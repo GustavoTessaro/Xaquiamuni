@@ -68,7 +68,7 @@ export class AdminVendasExternasComponent {
 
   protected readonly canais = canaisVenda;
   protected readonly meios = meiosVenda;
-  protected readonly estados = ['Pendente', 'Parcial', 'Paga', 'Cancelada'];
+  protected readonly estados = ['Pendente', 'Parcial', 'Paga', 'Cancelada', 'ADevolver'];
   protected readonly lista = signal<ResumoVenda[]>([]);
   protected readonly detalhe = signal<DetalheVenda | null>(null);
   protected readonly nova = signal(false);
@@ -122,9 +122,16 @@ export class AdminVendasExternasComponent {
   protected valor = '';
   protected meio: MeioVenda = 'Pix';
   protected dataRecebimento = hoje();
-  protected acao: 'receber' | 'cancelar' | null = null;
+  protected acao: 'receber' | 'cancelar' | 'corrigir-rec' | 'invalidar' | 'devolver' | null = null;
   protected confirmado = false;
   protected motivo = '';
+  protected confirmaObrigacao = false;
+  protected confirmaPeriodo = false;
+  protected retornoFisico = false;
+  protected tipoCancelamento = '';
+  protected referenciaDevolucao = '';
+  protected recebimentoDevolucao = '';
+  protected alvoRecebimento: DetalheVenda['recebimentos'][number] | null = null;
   protected edicao: (Omit<CorrigirVendaInput, 'itens'> & {
     versao: string;
     itens: { id: string | null; produtoId: string; varianteId: string; nome: string;
@@ -157,7 +164,7 @@ export class AdminVendasExternasComponent {
                 typeof dados.chave !== 'string' ||
                 !uuid.test(dados.chave) ||
                 !dados.corpo ||
-                !['criar', 'receber', 'cancelar', 'editar'].includes(dados.tipo) ||
+                !['criar', 'receber', 'cancelar', 'editar', 'corrigir-rec', 'invalidar', 'devolver'].includes(dados.tipo) ||
                 (dados.tipo !== 'criar' && (!uuid.test(dados.id) || !uuid.test(dados.versao)))
               )
                 throw new Error('Tentativa inválida');
@@ -342,18 +349,29 @@ export class AdminVendasExternasComponent {
     });
   }
 
-  protected abrirAcao(tipo: 'receber' | 'cancelar'): void {
+  protected abrirAcao(tipo: NonNullable<typeof this.acao>, recebimento?: DetalheVenda['recebimentos'][number]): void {
     this.edicao = null;
     this.acao = tipo;
     this.confirmado = false;
+    this.confirmaObrigacao = this.confirmaPeriodo = this.retornoFisico = false;
     this.valor = this.motivo = '';
+    this.tipoCancelamento = '';
+    this.referenciaDevolucao = '';
+    this.recebimentoDevolucao = '';
+    this.alvoRecebimento = recebimento ?? null;
     this.meio = 'Pix';
     this.dataRecebimento = hoje();
+    if (recebimento) {
+      this.valor = decimalTexto(BigInt(recebimento.valorCentavos), 2).replace('.', ',');
+      this.meio = recebimento.meio;
+      this.dataRecebimento = recebimento.data;
+    }
   }
 
   protected editar(venda: DetalheVenda): void {
     this.acao = null;
     this.confirmado = false;
+    this.confirmaObrigacao = false;
     this.conflitoEdicao = false;
     this.varianteEdicao = '';
     this.edicao = {
@@ -421,8 +439,8 @@ export class AdminVendasExternasComponent {
     const edicao = this.edicao;
     const resumo = this.resumirEdicao();
     if (!edicao || !resumo || !this.confirmado || this.conflitoEdicao) return;
-    if (resumo.total <= 0n || resumo.total < BigInt(venda.resumo.recebidoCentavos)) {
-      this.erro.set('O total deve ser positivo e não pode ficar abaixo do valor já recebido.');
+    if (resumo.total <= 0n || (this.exigeObrigacao(resumo.total, venda) && !this.confirmaObrigacao)) {
+      this.erro.set('Confira o total e confirme o novo valor a devolver.');
       return;
     }
     const corpo: CorrigirVendaInput = {
@@ -430,6 +448,7 @@ export class AdminVendasExternasComponent {
       descricaoCanal: edicao.canal === 'Outro' ? edicao.descricaoCanal : null,
       comprador: edicao.comprador, vencimento: edicao.vencimento || null,
       motivo: edicao.motivo.trim(),
+      ...(this.exigeObrigacao(resumo.total, venda) ? { confirmaObrigacao: true } : {}),
       ...(this.mudancasEstoque(venda).length ? { itensCorrigidos: resumo.itens } : {
         itens: resumo.itens.flatMap(i => 'id' in i ? [{
           id: i.id, precoUnitarioCentavos: i.precoUnitarioCentavos, descontoCentavos: i.descontoCentavos,
@@ -440,8 +459,21 @@ export class AdminVendasExternasComponent {
   }
 
   protected saldoCorrigido(total: bigint, venda: DetalheVenda): string {
-    const recebido = BigInt(venda.resumo.recebidoCentavos);
-    return total <= 0n || total < recebido ? '—' : this.brl(total - recebido);
+    const liquido = this.liquido(venda);
+    return total <= 0n ? '—' : this.brl(total > liquido ? total - liquido : 0n);
+  }
+
+  protected liquido(venda: DetalheVenda): bigint {
+    return BigInt(venda.financeiro?.liquidoCentavos ?? venda.resumo.recebidoCentavos);
+  }
+
+  protected devolucaoPrevista(total: bigint, venda: DetalheVenda): bigint {
+    const liquido = this.liquido(venda);
+    return liquido > total ? liquido - total : 0n;
+  }
+
+  protected exigeObrigacao(total: bigint, venda: DetalheVenda): boolean {
+    return this.devolucaoPrevista(total, venda) > BigInt(venda.financeiro?.aDevolverCentavos ?? '0');
   }
 
   protected recarregarEdicao(venda: DetalheVenda): void {
@@ -449,6 +481,7 @@ export class AdminVendasExternasComponent {
       this.mostrar(atual);
       this.conflitoEdicao = false;
       this.confirmado = false;
+      this.confirmaObrigacao = false;
       if (this.edicao) this.edicao.versao = atual.resumo.versao;
     });
   }
@@ -489,22 +522,59 @@ export class AdminVendasExternasComponent {
     for (const item of d.itens.filter(i => !a.itens.some(x => x.id === i.id)))
       linhas.push({ campo: item.nomeProduto + ' · ' + item.nomeVariante, antes: '—',
         depois: `Adicionado · ${item.quantidade} un. · ${this.brl(item.precoUnitarioCentavos)} por un. · desconto ${this.brl(item.descontoCentavos)}` });
+    if (a.financeiro && d.financeiro)
+      linhas.push({ campo: 'Falta devolver', antes: this.brl(a.financeiro.aDevolverCentavos),
+        depois: this.brl(d.financeiro.aDevolverCentavos) });
+    const pagamento = (r: RecebimentoInput) => `${this.brl(r.valorCentavos)} · ${this.civil(r.data)} · ${this.rotuloMeio(r.meio)}`;
+    for (const r of d.recebimentos?.filter(r => r.invalidado && a.recebimentos?.some(x => x.id === r.id && !x.invalidado)) ?? []) {
+      const substituto = d.recebimentos?.find(x => x.id === r.substitutoId);
+      linhas.push({ campo: 'Recebimento', antes: pagamento(r), depois: substituto ? pagamento(substituto) : 'Registro invalidado' });
+    }
+    for (const r of d.devolucoes?.filter(r => !a.devolucoes?.some(x => x.id === r.id)) ?? [])
+      linhas.push({ campo: 'Devolução realizada', antes: '—', depois: pagamento(r) });
     return linhas.filter(l => l.antes !== l.depois);
+  }
+
+  protected rotuloRevisao(tipo: string): string {
+    return ({
+      Cancelamento: 'Cancelamento', EdicaoItens: 'Correção de itens', CorrecaoRecebimento: 'Recebimento corrigido',
+      InvalidacaoRecebimento: 'Recebimento invalidado', Devolucao: 'Devolução registrada',
+    } as Record<string, string>)[tipo] ?? 'Correção comercial';
   }
 
   protected confirmarAcao(): void {
     const venda = this.detalhe();
-    if (!venda || venda.resumo.situacao !== 'Registrada' || !this.confirmado) return;
+    if (!venda || !this.confirmado) return;
     const { id, versao, saldoCentavos, dataVenda } = venda.resumo;
-    if (this.acao === 'receber') {
+    if (this.acao === 'receber' && venda.resumo.situacao === 'Registrada') {
       const corpo = this.validarRecebimento(centavos(this.valor), BigInt(saldoCentavos), dataVenda);
       if (!corpo) {
         this.erro.set('Confira o valor, o saldo e a data do recebimento.');
         return;
       }
       this.preparar({ tipo: 'receber', id, versao, corpo });
-    } else if (this.acao === 'cancelar' && !venda.recebimentos.length && this.motivo.trim()) {
-      this.preparar({ tipo: 'cancelar', id, versao, corpo: { motivo: this.motivo.trim() } });
+    } else if (this.acao === 'cancelar' && venda.resumo.situacao === 'Registrada' && this.motivo.trim() && this.tipoCancelamento) {
+      if (this.tipoCancelamento === 'VendaReal' && (!this.retornoFisico || (this.liquido(venda) > 0n && !this.confirmaObrigacao))) return;
+      this.preparar({ tipo: 'cancelar', id, versao, corpo: { motivo: this.motivo.trim(), tipo: this.tipoCancelamento,
+        retornoFisicoConfirmado: this.retornoFisico, confirmaObrigacao: this.confirmaObrigacao } });
+    } else if (this.acao === 'invalidar' && this.alvoRecebimento && this.motivo.trim()) {
+      this.preparar({ tipo: 'invalidar', id, versao, recebimento: this.alvoRecebimento.id,
+        corpo: { motivo: this.motivo.trim(), confirmado: true } });
+    } else if ((this.acao === 'corrigir-rec' || this.acao === 'devolver') && this.motivo.trim()) {
+      const limiteFinanceiro = this.acao === 'devolver' ? BigInt(venda.financeiro?.aDevolverCentavos ?? '0') : limite;
+      const corpo = this.validarRecebimento(centavos(this.valor), limiteFinanceiro, dataVenda);
+      if (!corpo) {
+        this.erro.set('Confira o valor e a data efetiva.');
+        return;
+      }
+      const confirmado = { ...corpo, motivo: this.motivo.trim(), confirmado: true };
+      if (this.acao === 'corrigir-rec' && this.alvoRecebimento)
+        this.preparar({ tipo: 'corrigir-rec', id, versao, recebimento: this.alvoRecebimento.id,
+          corpo: { ...confirmado, confirmaPeriodo: this.confirmaPeriodo } });
+      if (this.acao === 'devolver')
+        this.preparar({ tipo: 'devolver', id, versao,
+          corpo: { ...confirmado, referencia: this.referenciaDevolucao.trim() || null,
+            recebimentoId: this.recebimentoDevolucao || null } });
     }
   }
 
@@ -558,7 +628,7 @@ export class AdminVendasExternasComponent {
               this.mostrar(venda);
               if (
                 venda.resumo.versao === tentativa.versao &&
-                venda.resumo.situacao === 'Registrada'
+                (venda.resumo.situacao === 'Registrada' || ['corrigir-rec', 'invalidar', 'devolver'].includes(tentativa.tipo))
               ) {
                 this.reenviavel.set(true);
               } else {
