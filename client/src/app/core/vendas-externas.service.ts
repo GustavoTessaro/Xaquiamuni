@@ -45,6 +45,7 @@ export interface ResumoVenda {
 }
 export interface DetalheVenda {
   temCorrecoes?: boolean;
+  itensHistoricos?: DetalheVenda['itens'];
   resumo: ResumoVenda;
   comprador: string | null;
   descricaoCanal: string | null;
@@ -73,8 +74,11 @@ export interface CorrigirVendaInput {
   comprador: string | null;
   vencimento: string | null;
   motivo: string;
-  itens: { id: string; precoUnitarioCentavos: string; descontoCentavos: string }[];
+  itens?: { id: string; precoUnitarioCentavos: string; descontoCentavos: string }[];
+  itensCorrigidos?: LinhaCorrigidaVendaInput[];
 }
+export type LinhaCorrigidaVendaInput = Pick<ItemVendaInput, 'quantidade' | 'precoUnitarioCentavos' | 'descontoCentavos'> &
+  ({ id: string } | { produtoId: string; varianteId: string });
 export type EstadoHistoricoVenda = Pick<ResumoVenda, 'dataVenda' | 'canal' | 'situacao' |
   'totalCentavos' | 'recebidoCentavos' | 'saldoCentavos'> &
   Pick<DetalheVenda, 'descricaoCanal' | 'comprador' | 'vencimento' | 'itens'>;
@@ -87,6 +91,7 @@ export interface RevisaoVenda {
   registradaEmUtc: string;
   antes: EstadoHistoricoVenda;
   depois: EstadoHistoricoVenda;
+  movimentos?: { tipo: 'Baixa' | 'Recomposicao'; movimentoId: string; itemId: string; loteId: string; quantidade: number }[];
 }
 export type TentativaVenda =
   | { tipo: 'criar'; chave: string; corpo: CriarVendaInput }

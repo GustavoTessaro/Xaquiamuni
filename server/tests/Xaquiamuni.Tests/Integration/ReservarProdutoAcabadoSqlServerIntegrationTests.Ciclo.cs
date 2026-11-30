@@ -207,9 +207,11 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         var primeira = await CriarVarianteAsync(context);
         var segunda = await CriarVarianteAsync(context, "Velas");
         var terceira = await CriarVarianteAsync(context, "Embalagens");
-        await EntrarAsync(context, primeira.Id, 1);
-        await EntrarAsync(context, segunda.Id, 1);
-        await EntrarAsync(context, terceira.Id, 1);
+        var inicio = await LerUtcSqlAsync(context);
+        var validade = DateOnly.FromDateTime(inicio.UtcDateTime).AddDays(3);
+        await EntrarAsync(context, primeira.Id, 1, validade);
+        await EntrarAsync(context, segunda.Id, 1, validade);
+        await EntrarAsync(context, terceira.Id, 1, validade);
         var pedido = Guid.NewGuid();
         var solicitacao = new ReservarProdutoAcabadoInput(pedido, primeira.Id, 1);
         await using var escopoA = database.Services.CreateAsyncScope();
@@ -219,7 +221,6 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         var expirar = escopoB.ServiceProvider.GetRequiredService<ICicloReservasProdutoAcabado>();
         var confirmar = escopoC.ServiceProvider.GetRequiredService<ICicloReservasProdutoAcabado>();
 
-        var inicio = await LerUtcSqlAsync(context);
         relogio.Agora = inicio;
         var inicial = Assert.Single((await alocar.ExecuteAsync(solicitacao)).Reservas);
         var prazo = inicio.AddHours(24);

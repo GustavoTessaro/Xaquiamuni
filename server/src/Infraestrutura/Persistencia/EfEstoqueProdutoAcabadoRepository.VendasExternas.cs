@@ -34,16 +34,16 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
         var itens = venda.Itens.Select(i => i.Id).ToArray();
         var baixas = await _dbContext.Set<BaixaVendaExterna>().AsNoTracking()
             .Where(b => itens.Contains(b.ItemId)).OrderBy(b => b.ItemId).ThenBy(b => b.LoteId).ToListAsync(ct);
-        var temCorrecoes = await _dbContext.Set<RevisaoVendaExterna>().AnyAsync(r => r.VendaId == id && r.Tipo == "EdicaoComercial", ct);
+        var temCorrecoes = await _dbContext.Set<RevisaoVendaExterna>().AnyAsync(r => r.VendaId == id && (r.Tipo == "EdicaoComercial" || r.Tipo == "EdicaoItens"), ct);
         return new(ResumoVendaExterna.De(venda), venda.Comprador, venda.DescricaoCanal, venda.Vencimento,
             venda.ResponsavelId, venda.CriadaEmUtc, venda.CanceladaPorId, venda.CanceladaEmUtc, venda.MotivoCancelamento,
-            venda.Itens.OrderBy(i => i.Id).Select(i => new ItemVendaExternaDetalhe(i.Id, i.ProdutoId, i.VarianteId,
-                i.NomeProduto, i.NomeVariante, i.Quantidade, i.PrecoUnitarioCentavos, i.DescontoCentavos, i.SubtotalCentavos)).ToArray(),
+            venda.Itens.Where(i => i.Vigente).OrderBy(i => i.Id).Select(DetalharItem).ToArray(),
             venda.Recebimentos.OrderBy(r => r.RegistradoEmUtc).ThenBy(r => r.Id)
                 .Select(r => new RecebimentoVendaExternaDetalhe(r.Id, r.Data, r.Meio.ToString(), r.ValorCentavos,
                     r.ResponsavelId, r.RegistradoEmUtc)).ToArray(),
             baixas.Select(b => new BaixaVendaExternaDetalhe(b.ItemId, b.LoteId, b.MovimentoId, b.Quantidade,
-                b.MovimentoCancelamentoId)).ToArray()) { TemCorrecoes = temCorrecoes };
+                b.MovimentoCancelamentoId)).ToArray()) { TemCorrecoes = temCorrecoes,
+            ItensHistoricos = venda.Itens.Where(i => !i.Vigente).OrderBy(i => i.Id).Select(DetalharItem).ToArray() };
     }
 
     public async Task<ResumoVendaExterna?> ConsultarTentativaAsync(Guid autor, Guid chave, string operacao, CancellationToken ct)
@@ -59,19 +59,36 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
         const int tamanho = 20;
         var revisoes = await _dbContext.Set<RevisaoVendaExterna>().AsNoTracking().Where(r => r.VendaId == id)
             .OrderByDescending(r => r.Numero).Skip((pagina - 1) * tamanho).Take(tamanho + 1).ToListAsync(ct);
+        var ids = revisoes.Take(tamanho).Select(r => r.Id).ToArray();
+        var baixas = await _dbContext.Set<BaixaVendaExterna>().AsNoTracking()
+            .Where(b => b.RevisaoId.HasValue && ids.Contains(b.RevisaoId.Value)).ToListAsync(ct);
+        var retornos = await _dbContext.Set<RecomposicaoVendaExterna>().AsNoTracking()
+            .Where(r => ids.Contains(r.RevisaoId)).ToListAsync(ct);
         return new(revisoes.Take(tamanho).Select(r => new RevisaoVendaExternaDto(r.Id, r.Numero, r.Tipo, r.VersaoAnterior,
             r.VersaoResultante, r.Motivo, r.AutorId, r.RegistradaEmUtc,
             JsonSerializer.Deserialize<EstadoComercialVendaExterna>(r.Antes)!,
-            JsonSerializer.Deserialize<EstadoComercialVendaExterna>(r.Depois)!)).ToArray(), revisoes.Count > tamanho);
+            JsonSerializer.Deserialize<EstadoComercialVendaExterna>(r.Depois)!)
+        {
+            Movimentos = baixas.Where(b => b.RevisaoId == r.Id).OrderBy(b => b.ItemId).ThenBy(b => b.Ordem)
+                .Select(b => new MovimentoRevisaoVendaExternaDto("Baixa", b.MovimentoId, b.ItemId, b.LoteId, b.MovimentoId, b.Quantidade))
+                .Concat(retornos.Where(m => m.RevisaoId == r.Id).OrderBy(m => m.ItemId).ThenBy(m => m.Ordem)
+                    .Select(m => new MovimentoRevisaoVendaExternaDto("Recomposicao", m.MovimentoId, m.ItemId, m.LoteId,
+                        m.BaixaOrigemId, m.Quantidade))).ToArray(),
+        }).ToArray(), revisoes.Count > tamanho);
     }
 
     public Task<VendaExternaResultado> CorrigirAsync(Guid id, CorrigirVendaExternaInput input, Guid autor, Guid chave,
         Guid versao, CancellationToken ct) =>
-        ExecutarVendaAsync(id, "editar", input, autor, chave, async (venda, agora, _) =>
+        ExecutarVendaAsync(id, "editar", input, autor, chave, async (venda, agora, fingerprint) =>
         {
             var motivo = input.Motivo?.Trim();
             if (string.IsNullOrEmpty(motivo) || motivo.Length > 500 || motivo.Any(char.IsControl))
                 throw new ArgumentException("Informe um motivo de 1 a 500 caracteres, sem caracteres de controle.");
+            if (input.ItensCorrigidos is not null)
+            {
+                if (input.Itens is not null) throw new ArgumentException("Informe somente um conjunto de itens.");
+                return await CorrigirConjuntoAsync(venda!, input, motivo, autor, agora, fingerprint, ct);
+            }
             if (input.Itens is not { Count: >= 1 and <= 50 } ||
                 input.Itens.Any(i => i is null || i.Id == Guid.Empty || !i.PrecoUnitarioCentavos.HasValue || !i.DescontoCentavos.HasValue) ||
                 input.Itens.Select(i => i.Id).Distinct().Count() != input.Itens.Count)
@@ -88,18 +105,21 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
     private static EstadoComercialVendaExterna Capturar(VendaExterna venda)
     {
         var resumo = ResumoVendaExterna.De(venda);
-        return new(1, venda.DataVenda, resumo.Canal, venda.DescricaoCanal, venda.Comprador, venda.Vencimento,
+        return new(2, venda.DataVenda, resumo.Canal, venda.DescricaoCanal, venda.Comprador, venda.Vencimento,
             resumo.Situacao, resumo.TotalCentavos, resumo.RecebidoCentavos, resumo.SaldoCentavos,
-            venda.Itens.OrderBy(i => i.Id).Select(i => new ItemVendaExternaDetalhe(i.Id, i.ProdutoId, i.VarianteId,
-                i.NomeProduto, i.NomeVariante, i.Quantidade, i.PrecoUnitarioCentavos, i.DescontoCentavos, i.SubtotalCentavos)).ToArray());
+            venda.Itens.Where(i => i.Vigente).OrderBy(i => i.Id).Select(DetalharItem).ToArray());
     }
 
+    private static ItemVendaExternaDetalhe DetalharItem(ItemVendaExterna i) =>
+        new(i.Id, i.ProdutoId, i.VarianteId, i.NomeProduto, i.NomeVariante, i.Quantidade,
+            i.PrecoUnitarioCentavos, i.DescontoCentavos, i.SubtotalCentavos);
+
     private async Task RegistrarRevisaoAsync(VendaExterna venda, Guid anterior, string tipo, string motivo,
-        Guid autor, DateTimeOffset agora, EstadoComercialVendaExterna antes, CancellationToken ct)
+        Guid autor, DateTimeOffset agora, EstadoComercialVendaExterna antes, CancellationToken ct, Guid? id = null)
     {
         var ultima = await _dbContext.Set<RevisaoVendaExterna>().Where(r => r.VendaId == venda.Id)
             .MaxAsync(r => (int?)r.Numero, ct) ?? 0;
-        _dbContext.Add(new RevisaoVendaExterna(Guid.NewGuid(), venda.Id, checked(ultima + 1), tipo, anterior,
+        _dbContext.Add(new RevisaoVendaExterna(id ?? Guid.NewGuid(), venda.Id, checked(ultima + 1), tipo, anterior,
             venda.Versao, motivo, autor, agora.ToUniversalTime(), JsonSerializer.Serialize(antes),
             JsonSerializer.Serialize(Capturar(venda))));
     }
@@ -153,36 +173,18 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
         Guid chave, CancellationToken ct, Guid versao) =>
         ExecutarVendaAsync(id, "cancelar", input, autor, chave, async (venda, agora, fingerprint) =>
         {
-            var itens = venda!.Itens.ToDictionary(i => i.Id);
-            foreach (var variante in itens.Values.Select(i => i.VarianteId).Distinct().Order())
-                await AdquirirLockVarianteAsync(variante, ct);
+            var itens = venda!.Itens.Where(i => i.Vigente).OrderBy(i => i.VarianteId).ToArray();
+            foreach (var item in itens) await AdquirirLockVarianteAsync(item.VarianteId, ct);
             agora = await _dbContext.ObterAgoraReservasUtcAsync(ct);
             var antes = Capturar(venda);
             var anterior = venda.Versao;
             venda.Cancelar(input.Motivo, autor, agora);
-            var data = _calendario.ObterDataEm(agora);
-            var baixas = await _dbContext.Set<BaixaVendaExterna>().Where(b => itens.Keys.Contains(b.ItemId)).ToListAsync(ct);
-            if (itens.Values.Any(i => baixas.Where(b => b.ItemId == i.Id).Sum(b => (long)b.Quantidade) != i.Quantidade))
-                throw new InvalidOperationException("As baixas originais da venda não puderam ser conciliadas.");
-            foreach (var baixa in baixas.OrderBy(b => itens[b.ItemId].VarianteId).ThenBy(b => b.LoteId))
-            {
-                var variante = itens[baixa.ItemId].VarianteId;
-                var lote = await _dbContext.LotesProdutoAcabado.AsNoTracking().SingleAsync(l => l.Id == baixa.LoteId, ct);
-                var saldo = await _dbContext.SaldosProdutoAcabado
-                    .SingleOrDefaultAsync(s => s.LoteId == baixa.LoteId && s.ProdutoVarianteId == variante, ct);
-                var ativa = await _dbContext.ProdutoVariantes.AnyAsync(v => v.Id == variante && v.Ativa, ct);
-                var historico = await _dbContext.MovimentosProdutoAcabado.AsNoTracking()
-                    .Where(m => m.LoteId == baixa.LoteId && m.ProdutoVarianteId == variante).ToListAsync(ct);
-                var original = historico.SingleOrDefault(m => m.Id == baixa.MovimentoId);
-                if (!ativa || saldo is null || !lote.EstaValidoEm(data) || original is null ||
-                    historico.Any(m => m.Id != original.Id && m.RegistradoEmUtc >= original.RegistradoEmUtc))
-                    throw new InvalidOperationException("O lote original está inelegível ou foi movido após a venda. O cancelamento não foi aplicado.");
-                var compensacao = saldo.Estornar(lote, original, historico, autor, venda.MotivoCancelamento, agora,
-                    $"cancelar-venda:{baixa.MovimentoId:N}", fingerprint);
-                _dbContext.MovimentosProdutoAcabado.Add(compensacao);
-                baixa.VincularCancelamento(compensacao);
-            }
-            await RegistrarRevisaoAsync(venda, anterior, "Cancelamento", venda.MotivoCancelamento!, autor, agora, antes, ct);
+            var revisao = Guid.NewGuid();
+            var estoque = await CarregarBaixasVendaAsync(venda, ct);
+            foreach (var item in itens)
+                await RecomporVendaAsync(venda, item, item.Quantidade, item.Quantidade, revisao, estoque,
+                    autor, agora, fingerprint, cancelar: true, ct);
+            await RegistrarRevisaoAsync(venda, anterior, "Cancelamento", venda.MotivoCancelamento!, autor, agora, antes, ct, revisao);
             return venda;
         }, ct, versao);
 
@@ -225,6 +227,7 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IGerenciarVendas
         }
         catch (ArgumentException erro) { return new(VendaExternaStatus.Invalida, Erro: erro.Message); }
         catch (OverflowException) { return new(VendaExternaStatus.Invalida, Erro: "Os valores excedem o limite suportado."); }
+        catch (ImpedimentoEstoqueVenda erro) { return new(VendaExternaStatus.EstoqueInelegivel, Erro: erro.Message); }
         catch (InvalidOperationException erro) { return new(VendaExternaStatus.Conflito, Erro: erro.Message); }
         catch (DbUpdateException erro) when (erro is DbUpdateConcurrencyException || IsUniqueViolation(erro))
         { return new(VendaExternaStatus.Conflito, Erro: "Outra operação alterou a venda ou o estoque."); }

@@ -1148,6 +1148,10 @@ public sealed partial class EfEstoqueProdutoAcabadoRepository : IEstoqueProdutoA
                 || b.MovimentoCancelamentoId == original.Id, cancellationToken).ConfigureAwait(false))
                 return await ReverterEstornoComFalhaAsync(transaction, OperacaoProdutoAcabadoStatus.ConflitoConcorrencia,
                     "Este movimento pertence a uma venda externa. Use a operação de cancelamento da venda.").ConfigureAwait(false);
+            if (await _dbContext.Set<RecomposicaoVendaExterna>().AnyAsync(r => r.MovimentoId == original.Id,
+                cancellationToken).ConfigureAwait(false))
+                return await ReverterEstornoComFalhaAsync(transaction, OperacaoProdutoAcabadoStatus.ConflitoConcorrencia,
+                    "Este movimento recompôs uma venda externa e faz parte do histórico da venda.").ConfigureAwait(false);
 
             if (await _dbContext.OrdensProducao.AnyAsync(o => o.MovimentoAcabadoId == original.Id, cancellationToken)
                 .ConfigureAwait(false))

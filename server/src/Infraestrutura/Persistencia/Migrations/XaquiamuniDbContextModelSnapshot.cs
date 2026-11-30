@@ -1347,8 +1347,14 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                     b.Property<Guid?>("MovimentoCancelamentoId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int?>("Ordem")
+                        .HasColumnType("int");
+
                     b.Property<int>("Quantidade")
                         .HasColumnType("int");
+
+                    b.Property<Guid?>("RevisaoId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("MovimentoId");
 
@@ -1358,8 +1364,9 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                         .IsUnique()
                         .HasFilter("[MovimentoCancelamentoId] IS NOT NULL");
 
-                    b.HasIndex("ItemId", "LoteId")
-                        .IsUnique();
+                    b.HasIndex("RevisaoId");
+
+                    b.HasIndex("ItemId", "LoteId");
 
                     b.ToTable("BaixasVendaExterna", null, t =>
                         {
@@ -1744,6 +1751,11 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                     b.Property<Guid>("VendaId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("Vigente")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
                     b.HasKey("Id");
 
                     b.HasIndex("ProdutoId");
@@ -1751,7 +1763,8 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                     b.HasIndex("VarianteId");
 
                     b.HasIndex("VendaId", "VarianteId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[Vigente] = 1");
 
                     b.ToTable("ItensVendaExterna", null, t =>
                         {
@@ -3522,6 +3535,57 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Xaquiamuni.Infraestrutura.Persistencia.RecomposicaoVendaExterna", b =>
+                {
+                    b.Property<Guid>("MovimentoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AutorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("BaixaOrigemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("LoteId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Ordem")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Quantidade")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("RegistradaEmUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("RevisaoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("VendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("MovimentoId");
+
+                    b.HasIndex("ItemId");
+
+                    b.HasIndex("LoteId");
+
+                    b.HasIndex("RevisaoId");
+
+                    b.HasIndex("VendaId");
+
+                    b.HasIndex("BaixaOrigemId", "RevisaoId")
+                        .IsUnique();
+
+                    b.ToTable("RecomposicoesVendaExterna", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RecomposicoesVendaExterna_Quantidade", "[Quantidade] > 0");
+                        });
+                });
+
             modelBuilder.Entity("Xaquiamuni.Infraestrutura.Persistencia.RevisaoVendaExterna", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3985,6 +4049,11 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                         .HasForeignKey("MovimentoId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Infraestrutura.Persistencia.RevisaoVendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("RevisaoId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Xaquiamuni.Dominio.Estoque.ComponenteCompraMateriaPrima", b =>
@@ -4652,6 +4721,45 @@ namespace Xaquiamuni.Infraestrutura.Persistencia.Migrations
                     b.HasOne("Xaquiamuni.Infraestrutura.Persistencia.SolicitacaoCorreios", null)
                         .WithMany()
                         .HasForeignKey("SolicitacaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Xaquiamuni.Infraestrutura.Persistencia.RecomposicaoVendaExterna", b =>
+                {
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.BaixaVendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("BaixaOrigemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.ItemVendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.LoteProdutoAcabado", null)
+                        .WithMany()
+                        .HasForeignKey("LoteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.MovimentoProdutoAcabado", null)
+                        .WithMany()
+                        .HasForeignKey("MovimentoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Infraestrutura.Persistencia.RevisaoVendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("RevisaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Xaquiamuni.Dominio.Estoque.VendaExterna", null)
+                        .WithMany()
+                        .HasForeignKey("VendaId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

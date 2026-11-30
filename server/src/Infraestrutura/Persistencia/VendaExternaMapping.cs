@@ -27,7 +27,8 @@ internal static class VendaExternaMapping
                 "[Quantidade] > 0 AND [PrecoUnitarioCentavos] >= 0 AND [DescontoCentavos] >= 0 AND [SubtotalCentavos] >= 0"));
             i.Property(x => x.NomeProduto).HasMaxLength(Produto.NomeMaxLength);
             i.Property(x => x.NomeVariante).HasMaxLength(ProdutoVariante.IdentificacaoMaxLength);
-            i.HasIndex("VendaId", nameof(ItemVendaExterna.VarianteId)).IsUnique();
+            i.Property(x => x.Vigente).HasDefaultValue(true);
+            i.HasIndex("VendaId", nameof(ItemVendaExterna.VarianteId)).IsUnique().HasFilter("[Vigente] = 1");
             i.HasOne<Produto>().WithMany().HasForeignKey(x => x.ProdutoId).OnDelete(DeleteBehavior.Restrict);
             i.HasOne<ProdutoVariante>().WithMany().HasForeignKey(x => x.VarianteId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -45,7 +46,8 @@ internal static class VendaExternaMapping
             b.HasOne<LoteProdutoAcabado>().WithMany().HasForeignKey(x => x.LoteId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<MovimentoProdutoAcabado>().WithMany().HasForeignKey(x => x.MovimentoId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<MovimentoProdutoAcabado>().WithMany().HasForeignKey(x => x.MovimentoCancelamentoId).OnDelete(DeleteBehavior.Restrict);
-            b.HasIndex(x => new { x.ItemId, x.LoteId }).IsUnique();
+            b.HasIndex(x => new { x.ItemId, x.LoteId });
+            b.HasOne<RevisaoVendaExterna>().WithMany().HasForeignKey(x => x.RevisaoId).OnDelete(DeleteBehavior.Restrict);
             b.HasIndex(x => x.MovimentoCancelamentoId).IsUnique().HasFilter("[MovimentoCancelamentoId] IS NOT NULL");
         });
         model.Entity<RevisaoVendaExterna>(r =>
@@ -56,6 +58,19 @@ internal static class VendaExternaMapping
             r.Property(x => x.Tipo).HasMaxLength(24);
             r.Property(x => x.Motivo).HasMaxLength(500);
             r.HasOne<VendaExterna>().WithMany().HasForeignKey(x => x.VendaId).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<RecomposicaoVendaExterna>(r =>
+        {
+            r.ToTable("RecomposicoesVendaExterna", t => t.HasCheckConstraint(
+                "CK_RecomposicoesVendaExterna_Quantidade", "[Quantidade] > 0"));
+            r.HasKey(x => x.MovimentoId);
+            r.HasIndex(x => new { x.BaixaOrigemId, x.RevisaoId }).IsUnique();
+            r.HasOne<VendaExterna>().WithMany().HasForeignKey(x => x.VendaId).OnDelete(DeleteBehavior.Restrict);
+            r.HasOne<ItemVendaExterna>().WithMany().HasForeignKey(x => x.ItemId).OnDelete(DeleteBehavior.Restrict);
+            r.HasOne<LoteProdutoAcabado>().WithMany().HasForeignKey(x => x.LoteId).OnDelete(DeleteBehavior.Restrict);
+            r.HasOne<RevisaoVendaExterna>().WithMany().HasForeignKey(x => x.RevisaoId).OnDelete(DeleteBehavior.Restrict);
+            r.HasOne<BaixaVendaExterna>().WithMany().HasForeignKey(x => x.BaixaOrigemId).OnDelete(DeleteBehavior.Restrict);
+            r.HasOne<MovimentoProdutoAcabado>().WithMany().HasForeignKey(x => x.MovimentoId).OnDelete(DeleteBehavior.Restrict);
         });
         model.Entity<OperacaoVendaExterna>(o =>
         {

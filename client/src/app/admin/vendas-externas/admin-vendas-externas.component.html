@@ -350,7 +350,7 @@
         @if (edicao; as rascunho) {
           <form class="space-y-3 rounded-lg border border-slate-400 p-3" (ngSubmit)="salvarEdicao(venda)">
             <h3 class="text-lg font-semibold">Corrigir dados da venda</h3>
-            <p>Esta correção mantém as quantidades e as baixas de estoque.</p>
+            <p>Confira as quantidades e os valores. A disponibilidade dos produtos será validada ao salvar.</p>
             @if (conflitoEdicao) {
               <button type="button" class="admin-button" (click)="recarregarEdicao(venda)">Recarregar venda e revisar correção</button>
             }
@@ -366,11 +366,42 @@
               }
               <label class="grid gap-1">Comprador <input class="rounded border p-2" name="editarComprador" [(ngModel)]="rascunho.comprador" maxlength="160" /></label>
               <label class="grid gap-1">Vencimento <input class="rounded border p-2" type="date" name="editarVencimento" [(ngModel)]="rascunho.vencimento" /></label>
-              @for (item of rascunho.itens; track item.id) {
+              <div class="grid min-w-0 gap-2 sm:col-span-2">
+                <label class="grid min-w-0 gap-1">Produto e variante para adicionar
+                  <select class="min-w-0 rounded border p-2" name="editarNovaVariante" [(ngModel)]="varianteEdicao">
+                    <option value="">Selecione</option>
+                    @for (opcao of opcoesEdicao(venda); track opcao.id) {
+                      <option [value]="opcao.id">{{ opcao.nome }}</option>
+                    }
+                  </select>
+                </label>
+                <button type="button" class="admin-button justify-self-start" [disabled]="!varianteEdicao || rascunho.itens.length >= 50"
+                  (click)="adicionarNaEdicao(venda)">Adicionar à correção</button>
+              </div>
+              @for (item of rascunho.itens; track item.varianteId) {
                 <div class="grid min-w-0 gap-2 rounded border p-2 sm:col-span-2 sm:grid-cols-2">
-                  <p class="break-words sm:col-span-2">{{ item.nome }} · {{ item.quantidade }} un.</p>
-                  <label class="grid gap-1">Preço unitário <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarPreco-' + item.id" [attr.name]="'editarPreco-' + item.id" [(ngModel)]="item.preco" required /></label>
-                  <label class="grid gap-1">Desconto do item <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarDesconto-' + item.id" [attr.name]="'editarDesconto-' + item.id" [(ngModel)]="item.desconto" required /></label>
+                  <p class="break-words sm:col-span-2">{{ item.nome }}</p>
+                  <label class="grid gap-1">Quantidade <input class="min-w-0 rounded border p-2" type="number" min="1" max="2147483647" step="1"
+                    [name]="'editarQuantidade-' + item.varianteId" [attr.name]="'editarQuantidade-' + item.varianteId"
+                    [(ngModel)]="item.quantidade" (ngModelChange)="confirmado = false" required /></label>
+                  <label class="grid gap-1">Preço unitário <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarPreco-' + (item.id ?? item.varianteId)" [attr.name]="'editarPreco-' + (item.id ?? item.varianteId)" [(ngModel)]="item.preco" required /></label>
+                  <label class="grid gap-1">Desconto do item <input class="min-w-0 rounded border p-2" appFormato="moeda" inputmode="numeric" [name]="'editarDesconto-' + (item.id ?? item.varianteId)" [attr.name]="'editarDesconto-' + (item.id ?? item.varianteId)" [(ngModel)]="item.desconto" required /></label>
+                  <button type="button" class="admin-button self-end" [disabled]="rascunho.itens.length <= 1"
+                    [attr.aria-label]="'Remover ' + item.nome" (click)="removerDaEdicao(item.varianteId)">Remover item</button>
+                </div>
+              }
+              @if (mudancasEstoque(venda).length) {
+                <div class="sm:col-span-2">
+                  <p class="font-semibold">Mudanças previstas no estoque</p>
+                  <ul>
+                    @for (item of mudancasEstoque(venda); track item.id) {
+                      <li class="break-words">{{ item.nome }} · {{ item.antes }} → {{ item.depois }} un.
+                        @if (!item.antes) { · Adicionado } @else if (!item.depois) { · Removido }
+                        @if (item.depois > item.antes) { · Saída prevista de {{ item.depois - item.antes }} un. }
+                        @else { · Retorno previsto de {{ item.antes - item.depois }} un. }
+                      </li>
+                    }
+                  </ul>
                 </div>
               }
               <label class="grid gap-1 sm:col-span-2">Motivo da correção
@@ -414,6 +445,9 @@
                     <li class="break-words"><strong>{{ linha.campo }}</strong> de {{ linha.antes }} para {{ linha.depois }}</li>
                   }
                 </ul>
+                @for (movimento of revisao.movimentos ?? []; track movimento.movimentoId) {
+                  <p class="break-all text-sm">{{ movimento.tipo === 'Baixa' ? 'Saída' : 'Retorno' }} de {{ movimento.quantidade }} un. · Lote {{ movimento.loteId }}</p>
+                }
               </article>
             } @empty { <p>Esta venda ainda não tem revisões registradas.</p> }
             @if (historicoPagina > 1) {

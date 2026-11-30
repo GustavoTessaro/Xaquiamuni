@@ -33,6 +33,7 @@ public sealed record DetalheVendaExterna(ResumoVendaExterna Resumo, string? Comp
     IReadOnlyList<RecebimentoVendaExternaDetalhe> Recebimentos, IReadOnlyList<BaixaVendaExternaDetalhe> Baixas)
 {
     public bool TemCorrecoes { get; init; }
+    public IReadOnlyList<ItemVendaExternaDetalhe> ItensHistoricos { get; init; } = [];
 }
 public sealed record ItemVendaExternaDetalhe(Guid Id, Guid ProdutoId, Guid VarianteId, string NomeProduto,
     string NomeVariante, int Quantidade,
@@ -46,7 +47,12 @@ public sealed record BaixaVendaExternaDetalhe(Guid ItemId, Guid LoteId, Guid Mov
     Guid? MovimentoCancelamentoId);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CorrigirVendaExternaInput(DateOnly DataVenda, string Canal, string? DescricaoCanal,
-    string? Comprador, DateOnly? Vencimento, string? Motivo, IReadOnlyList<CorrigirItemVendaExternaInput>? Itens);
+    string? Comprador, DateOnly? Vencimento, string? Motivo, IReadOnlyList<CorrigirItemVendaExternaInput>? Itens,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<LinhaCorrigidaVendaExternaInput>? ItensCorrigidos = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record LinhaCorrigidaVendaExternaInput(Guid? Id, Guid? ProdutoId, Guid? VarianteId, int Quantidade,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long? PrecoUnitarioCentavos,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long? DescontoCentavos);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CorrigirItemVendaExternaInput(Guid Id,
     [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long? PrecoUnitarioCentavos,
@@ -58,10 +64,15 @@ public sealed record EstadoComercialVendaExterna(int Formato, DateOnly DataVenda
 
 public sealed record RevisaoVendaExternaDto(Guid Id, int Numero, string Tipo, Guid VersaoAnterior, Guid VersaoResultante,
     string Motivo, Guid AutorId, DateTimeOffset RegistradaEmUtc, EstadoComercialVendaExterna Antes,
-    EstadoComercialVendaExterna Depois);
+    EstadoComercialVendaExterna Depois)
+{
+    public IReadOnlyList<MovimentoRevisaoVendaExternaDto> Movimentos { get; init; } = [];
+}
+public sealed record MovimentoRevisaoVendaExternaDto(string Tipo, Guid MovimentoId, Guid ItemId,
+    Guid LoteId, Guid BaixaOrigemId, int Quantidade);
 public sealed record PaginaHistoricoVendaExterna(IReadOnlyList<RevisaoVendaExternaDto> Itens, bool TemMais);
 
-public enum VendaExternaStatus { Sucesso, Repetida, Invalida, Conflito, Ausente, VersaoDesatualizada }
+public enum VendaExternaStatus { Sucesso, Repetida, Invalida, Conflito, Ausente, VersaoDesatualizada, EstoqueInelegivel }
 public sealed record VendaExternaResultado(VendaExternaStatus Status, ResumoVendaExterna? Venda = null, string? Erro = null);
 
 public interface IGerenciarVendasExternas

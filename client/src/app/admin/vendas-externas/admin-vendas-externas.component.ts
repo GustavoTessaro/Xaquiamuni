@@ -9,13 +9,14 @@ import { Observable, catchError, finalize, of, switchMap, tap } from 'rxjs';
 import { AdminAuthService } from '../../core/admin-auth/admin-auth.service';
 import { OperacaoPendenteStore } from '../../core/admin-estoque/operacao-pendente.store';
 import { ProdutosAcabadosService } from '../../core/admin-estoque/produtos-acabados.service';
-import { ProdutosService } from '../../core/admin-produtos/produtos.service';
+import { AdminProduto, ProdutosService } from '../../core/admin-produtos/produtos.service';
 import {
   canaisVenda,
   meiosVenda,
   CanalVenda,
   CorrigirVendaInput,
   DetalheVenda,
+  LinhaCorrigidaVendaInput,
   MeioVenda,
   RecebimentoInput,
   ResumoVenda,
@@ -126,8 +127,10 @@ export class AdminVendasExternasComponent {
   protected motivo = '';
   protected edicao: (Omit<CorrigirVendaInput, 'itens'> & {
     versao: string;
-    itens: { id: string; nome: string; quantidade: number; preco: string; desconto: string }[];
+    itens: { id: string | null; produtoId: string; varianteId: string; nome: string;
+      quantidade: number | null; preco: string; desconto: string }[];
   }) | null = null;
+  protected varianteEdicao = '';
   protected readonly revisoes = signal<RevisaoVenda[] | null>(null);
   protected historicoPagina = 1;
   protected historicoTemMais = false;
@@ -212,24 +215,7 @@ export class AdminVendasExternasComponent {
   protected novaVenda(): void {
     if (this.pendente() || this.armazenamentoInvalido()) return;
     this.executar(this.produtos.listar(), (produtos) => {
-      this.opcoes.set(
-        produtos.flatMap((p) =>
-          p.variantes
-            .filter((v) => v.ativa)
-            .map((v) => {
-              const preco = centavos(String(v.precoVenda));
-              return {
-                id: v.id,
-                produtoId: p.id,
-                nome: p.nome + ' · ' + v.identificacao,
-                preco:
-                  preco !== null && preco <= BigInt(Number.MAX_SAFE_INTEGER)
-                    ? decimalTexto(preco, 2).replace('.', ',')
-                    : '',
-              };
-            }),
-        ),
-      );
+      this.definirOpcoes(produtos);
       this.selecionada = '';
       this.linhas.set([]);
       this.saldos.set({});
@@ -240,6 +226,27 @@ export class AdminVendasExternasComponent {
       this.meio = 'Pix';
       this.nova.set(true);
     });
+  }
+
+  private definirOpcoes(produtos: AdminProduto[]): void {
+    this.opcoes.set(
+      produtos.flatMap((p) =>
+        p.variantes
+          .filter((v) => v.ativa)
+          .map((v) => {
+            const preco = centavos(String(v.precoVenda));
+            return {
+              id: v.id,
+              produtoId: p.id,
+              nome: p.nome + ' · ' + v.identificacao,
+              preco:
+                preco !== null && preco <= BigInt(Number.MAX_SAFE_INTEGER)
+                  ? decimalTexto(preco, 2).replace('.', ',')
+                  : '',
+            };
+          }),
+      ),
+    );
   }
 
   protected adicionar(): void {
@@ -348,27 +355,64 @@ export class AdminVendasExternasComponent {
     this.acao = null;
     this.confirmado = false;
     this.conflitoEdicao = false;
+    this.varianteEdicao = '';
     this.edicao = {
       versao: venda.resumo.versao, dataVenda: venda.resumo.dataVenda, canal: venda.resumo.canal,
       descricaoCanal: venda.descricaoCanal, comprador: venda.comprador, vencimento: venda.vencimento,
       motivo: '', itens: venda.itens.map(i => ({
-        id: i.id, nome: i.nomeProduto + ' · ' + i.nomeVariante, quantidade: i.quantidade,
+        id: i.id, produtoId: i.produtoId, varianteId: i.varianteId,
+        nome: i.nomeProduto + ' · ' + i.nomeVariante, quantidade: i.quantidade,
         preco: decimalTexto(BigInt(i.precoUnitarioCentavos), 2).replace('.', ','),
         desconto: decimalTexto(BigInt(i.descontoCentavos), 2).replace('.', ','),
       })),
     };
+    if (!this.opcoes().length)
+      this.executar(this.produtos.listar(), produtos => this.definirOpcoes(produtos));
+  }
+
+  protected opcoesEdicao(venda: DetalheVenda): Opcao[] {
+    return this.opcoes().filter(o => !venda.itens.some(i => i.varianteId === o.id) &&
+      !this.edicao?.itens.some(i => i.varianteId === o.id));
+  }
+
+  protected adicionarNaEdicao(venda: DetalheVenda): void {
+    const opcao = this.opcoesEdicao(venda).find(o => o.id === this.varianteEdicao);
+    if (!opcao || !this.edicao || this.edicao.itens.length >= 50) return;
+    this.edicao.itens.push({ id: null, produtoId: opcao.produtoId, varianteId: opcao.id, nome: opcao.nome,
+      quantidade: 1, preco: opcao.preco, desconto: '0,00' });
+    this.varianteEdicao = '';
+    this.confirmado = false;
+  }
+
+  protected removerDaEdicao(variante: string): void {
+    if (!this.edicao || this.edicao.itens.length <= 1) return;
+    this.edicao.itens = this.edicao.itens.filter(i => i.varianteId !== variante);
+    this.confirmado = false;
+  }
+
+  protected mudancasEstoque(venda: DetalheVenda) {
+    if (!this.edicao) return [];
+    return [...venda.itens.map(i => ({
+      id: i.varianteId, nome: i.nomeProduto + ' · ' + i.nomeVariante, antes: i.quantidade,
+      depois: this.edicao!.itens.find(l => l.id === i.id)?.quantidade ?? 0,
+    })), ...this.edicao.itens.filter(i => !i.id).map(i => ({
+      id: i.varianteId, nome: i.nome, antes: 0, depois: i.quantidade ?? 0,
+    }))].filter(i => i.antes !== i.depois);
   }
 
   protected resumirEdicao() {
     let total = 0n;
-    const itens: CorrigirVendaInput['itens'] = [];
+    const itens: LinhaCorrigidaVendaInput[] = [];
     for (const item of this.edicao?.itens ?? []) {
       const preco = centavos(item.preco), desconto = centavos(item.desconto);
-      if (preco === null || desconto === null) return null;
-      const bruto = preco * BigInt(item.quantidade);
+      const quantidade = item.quantidade;
+      if (preco === null || desconto === null || quantidade === null || !Number.isInteger(quantidade)
+        || quantidade < 1 || quantidade > 2147483647) return null;
+      const bruto = preco * BigInt(quantidade);
       if (bruto > limite || desconto > bruto) return null;
       total += bruto - desconto;
-      itens.push({ id: item.id, precoUnitarioCentavos: preco.toString(), descontoCentavos: desconto.toString() });
+      itens.push({ ...(item.id ? { id: item.id } : { produtoId: item.produtoId, varianteId: item.varianteId }),
+        quantidade, precoUnitarioCentavos: preco.toString(), descontoCentavos: desconto.toString() });
     }
     return total > limite ? null : { total, itens };
   }
@@ -385,7 +429,12 @@ export class AdminVendasExternasComponent {
       dataVenda: edicao.dataVenda, canal: edicao.canal,
       descricaoCanal: edicao.canal === 'Outro' ? edicao.descricaoCanal : null,
       comprador: edicao.comprador, vencimento: edicao.vencimento || null,
-      motivo: edicao.motivo.trim(), itens: resumo.itens,
+      motivo: edicao.motivo.trim(),
+      ...(this.mudancasEstoque(venda).length ? { itensCorrigidos: resumo.itens } : {
+        itens: resumo.itens.flatMap(i => 'id' in i ? [{
+          id: i.id, precoUnitarioCentavos: i.precoUnitarioCentavos, descontoCentavos: i.descontoCentavos,
+        }] : []),
+      }),
     };
     this.preparar({ tipo: 'editar', id: venda.resumo.id, versao: edicao.versao, corpo });
   }
@@ -426,13 +475,20 @@ export class AdminVendasExternasComponent {
     ];
     for (const item of a.itens) {
       const atual = d.itens.find(i => i.id === item.id);
-      if (!atual) continue;
       const nome = item.nomeProduto + ' · ' + item.nomeVariante;
+      if (!atual) {
+        linhas.push({ campo: nome, antes: `${item.quantidade} un.`, depois: 'Removido' });
+        continue;
+      }
       linhas.push(
+        { campo: nome + ' — quantidade', antes: String(item.quantidade), depois: String(atual.quantidade) },
         { campo: nome + ' — preço unitário', antes: this.brl(item.precoUnitarioCentavos), depois: this.brl(atual.precoUnitarioCentavos) },
         { campo: nome + ' — desconto', antes: this.brl(item.descontoCentavos), depois: this.brl(atual.descontoCentavos) },
       );
     }
+    for (const item of d.itens.filter(i => !a.itens.some(x => x.id === i.id)))
+      linhas.push({ campo: item.nomeProduto + ' · ' + item.nomeVariante, antes: '—',
+        depois: `Adicionado · ${item.quantidade} un. · ${this.brl(item.precoUnitarioCentavos)} por un. · desconto ${this.brl(item.descontoCentavos)}` });
     return linhas.filter(l => l.antes !== l.depois);
   }
 
@@ -541,6 +597,11 @@ export class AdminVendasExternasComponent {
       ),
       (venda) => this.concluir(venda),
       (erro) => {
+        if (!confirmada && !reenvio && tentativa.tipo === 'editar' &&
+          erro instanceof HttpErrorResponse && erro.error?.codigo === 'estoque_inelegivel') {
+          this.limparTentativa();
+          this.confirmado = false;
+        }
         if (!confirmada && !reenvio && tentativa.tipo === 'editar' &&
           erro instanceof HttpErrorResponse && erro.error?.codigo === 'versao_desatualizada') {
           this.limparTentativa();

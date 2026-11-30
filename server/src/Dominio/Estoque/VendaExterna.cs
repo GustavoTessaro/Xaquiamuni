@@ -77,6 +77,16 @@ public sealed class VendaExterna
     public bool Corrigir(CanalVendaExterna canal, string? descricao, DateOnly data, string? comprador,
         DateOnly? vencimento, IReadOnlyDictionary<Guid, (long Preco, long Desconto)> valores)
     {
+        var vigentes = _itens.Where(i => i.Vigente).ToArray();
+        if (valores.Count != vigentes.Length || vigentes.Any(i => !valores.ContainsKey(i.Id)))
+            throw new ArgumentException("Informe os valores de todos os itens vigentes.");
+        return CorrigirItens(canal, descricao, data, comprador, vencimento,
+            vigentes.Select(i => (i, i.Quantidade, valores[i.Id].Preco, valores[i.Id].Desconto)).ToArray());
+    }
+
+    public bool CorrigirItens(CanalVendaExterna canal, string? descricao, DateOnly data, string? comprador,
+        DateOnly? vencimento, IReadOnlyList<(ItemVendaExterna Item, int Quantidade, long Preco, long Desconto)> linhas)
+    {
         if (Situacao != SituacaoVendaExterna.Registrada)
             throw new InvalidOperationException("A venda cancelada não pode ser corrigida.");
         descricao = Texto(descricao, 100);
@@ -84,15 +94,18 @@ public sealed class VendaExterna
         if (!Enum.IsDefined(canal) || (canal == CanalVendaExterna.Outro) != (descricao is not null)
             || data == default || vencimento < data || _recebimentos.Any(r => r.Data < data))
             throw new ArgumentException("Confira o canal, o vencimento e a data da venda em relação aos recebimentos.");
-        if (valores.Count != _itens.Count || _itens.Any(i => !valores.ContainsKey(i.Id)))
-            throw new ArgumentException("Informe os preços e descontos de todos os itens existentes.");
-        var total = _itens.Sum(i => ItemVendaExterna.CalcularSubtotal(i.Quantidade, valores[i.Id].Preco, valores[i.Id].Desconto));
+        if (linhas.Count is < 1 or > 50 || linhas.Any(l => !l.Item.Vigente)
+            || linhas.Select(l => l.Item.VarianteId).Distinct().Count() != linhas.Count)
+            throw new ArgumentException("Informe de um a 50 itens, com uma linha por variante.");
+        var total = linhas.Sum(l => ItemVendaExterna.CalcularSubtotal(l.Quantidade, l.Preco, l.Desconto));
         if (total <= 0 || total < RecebidoCentavos)
             throw new ArgumentException("O total deve ser positivo e não pode ficar abaixo do valor já recebido.");
         if (total > RecebidoCentavos && comprador is null)
             throw new ArgumentException("Informe o comprador para a venda com saldo a receber.");
         if (Canal == canal && DescricaoCanal == descricao && DataVenda == data && Comprador == comprador
-            && Vencimento == vencimento && _itens.All(i => valores[i.Id] == (i.PrecoUnitarioCentavos, i.DescontoCentavos)))
+            && Vencimento == vencimento && _itens.Count(i => i.Vigente) == linhas.Count
+            && linhas.All(l => _itens.Contains(l.Item) &&
+                (l.Quantidade, l.Preco, l.Desconto) == (l.Item.Quantidade, l.Item.PrecoUnitarioCentavos, l.Item.DescontoCentavos)))
             return false;
 
         Canal = canal;
@@ -101,8 +114,14 @@ public sealed class VendaExterna
         Comprador = comprador;
         Vencimento = vencimento;
         TotalCentavos = total;
-        foreach (var item in _itens)
-            item.CorrigirValores(valores[item.Id].Preco, valores[item.Id].Desconto);
+        var mantidos = linhas.Select(l => l.Item.Id).ToHashSet();
+        foreach (var item in _itens.Where(i => i.Vigente && !mantidos.Contains(i.Id)))
+            item.Retirar();
+        foreach (var linha in linhas)
+        {
+            if (!_itens.Contains(linha.Item)) _itens.Add(linha.Item);
+            linha.Item.CorrigirValores(linha.Quantidade, linha.Preco, linha.Desconto);
+        }
         Versao = Guid.NewGuid();
         return true;
     }
@@ -133,6 +152,7 @@ public sealed class ItemVendaExterna
     public Guid VarianteId { get; private set; }
     public string NomeProduto { get; private set; } = null!;
     public string NomeVariante { get; private set; } = null!;
+    public bool Vigente { get; private set; } = true;
     public int Quantidade { get; private set; }
     public long PrecoUnitarioCentavos { get; private set; }
     public long DescontoCentavos { get; private set; }
@@ -157,15 +177,18 @@ public sealed class ItemVendaExterna
 
     internal static long CalcularSubtotal(int quantidade, long preco, long desconto)
     {
-        if (preco < 0 || desconto < 0) throw new ArgumentException("Confira o preço e o desconto do item.");
+        if (quantidade <= 0 || preco < 0 || desconto < 0) throw new ArgumentException("Confira o preço e o desconto do item.");
         var bruto = checked(preco * quantidade);
         if (desconto > bruto) throw new ArgumentException("O desconto excede o valor do item.");
         return bruto - desconto;
     }
 
-    internal void CorrigirValores(long preco, long desconto)
+    internal void Retirar() => Vigente = false;
+
+    internal void CorrigirValores(int quantidade, long preco, long desconto)
     {
-        SubtotalCentavos = CalcularSubtotal(Quantidade, preco, desconto);
+        SubtotalCentavos = CalcularSubtotal(quantidade, preco, desconto);
+        Quantidade = quantidade;
         PrecoUnitarioCentavos = preco;
         DescontoCentavos = desconto;
     }
@@ -204,13 +227,17 @@ public sealed class BaixaVendaExterna
     public Guid ItemId { get; private set; }
     public Guid LoteId { get; private set; }
     public int Quantidade { get; private set; }
+    public Guid? RevisaoId { get; private set; }
+    public int? Ordem { get; private set; }
     public Guid? MovimentoCancelamentoId { get; private set; }
 
     private BaixaVendaExterna() { }
 
-    public BaixaVendaExterna(Guid item, MovimentoProdutoAcabado movimento)
+    public BaixaVendaExterna(Guid item, MovimentoProdutoAcabado movimento, Guid? revisaoId = null, int? ordem = null)
     {
         MovimentoId = movimento.Id;
+        RevisaoId = revisaoId;
+        Ordem = ordem;
         ItemId = item;
         LoteId = movimento.LoteId;
         Quantidade = movimento.Quantidade;

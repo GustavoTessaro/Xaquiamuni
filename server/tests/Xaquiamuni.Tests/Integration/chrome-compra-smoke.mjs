@@ -1834,13 +1834,25 @@ try {
         await a.ev("document.querySelector('.admin-theme-toggle').click()");
       }
       await a.ev(`(${botaoFinanceiro('Editar venda')}).click()`);
-      await waitFor(() => a.ev("!!document.querySelector('input[id][inputmode=numeric], input[inputmode=numeric][required]')"),
+      await waitFor(() => a.ev("!!document.querySelector('[name=editarMotivo]') && !document.querySelector('[name=editarMotivo]').matches(':disabled')"),
         'Campos da correção');
+      assert.equal(await a.ev(`!!(${botaoFinanceiro('Cancelar venda')})`), false);
+      const temaEdicao = await a.ev("document.querySelector('.admin-shell').dataset.adminTheme");
+      await a.ev("document.querySelector('.admin-theme-toggle').click()");
+      await waitFor(() => a.ev(`document.querySelector('.admin-shell').dataset.adminTheme !== ${JSON.stringify(temaEdicao)}`), 'Alternância de tema no formulário');
+      assert.ok(await a.ev(`(() => {
+        const quantidade = document.querySelector('input[name^=editarQuantidade-]');
+        quantidade.focus();
+        return document.activeElement === quantidade && quantidade.getBoundingClientRect().width > 0 &&
+          document.documentElement.scrollWidth <= innerWidth;
+      })()`));
+      await a.ev("document.querySelector('.admin-theme-toggle').click()");
+      await waitFor(() => a.ev(`document.querySelector('.admin-shell').dataset.adminTheme === ${JSON.stringify(temaEdicao)}`), 'Retorno ao tema inicial');
       assert.ok(await a.ev(`(() => {
         const form = [...document.forms].find(f => f.querySelector('[name=editarMotivo]'));
         const campos = [...form.querySelectorAll('input')];
         return campos.filter(i => i.inputMode==='numeric').length === 2 &&
-          !form.querySelector('[name*=quantidade], [name=produto], [name=variante]');
+          !!form.querySelector('[name^=editarQuantidade-]') && !!form.querySelector('[name=editarNovaVariante]');
       })()`));
       const preencherCorrecao = (preco, desconto) => a.ev(`(() => {
         const form = [...document.forms].find(f => f.querySelector('[name=editarMotivo]'));
@@ -1936,6 +1948,39 @@ try {
     })(${JSON.stringify(apiVenda)})`);
     assert.match(cancelavel.id, /^[0-9a-f-]{36}$/);
     await a.ir('/admin/vendas-externas/' + cancelavel.id);
+    await acaoVenda('Editar venda');
+    await waitFor(() => a.ev("document.querySelector('[name=editarNovaVariante]')?.options.length > 1"), 'Variante alternativa da correção');
+    const alternativaEstoque = await a.ev(`(() => {
+      const seletor = document.querySelector('[name=editarNovaVariante]');
+      seletor.selectedIndex = 1;
+      seletor.dispatchEvent(new Event('change', {bubbles:true}));
+      return seletor.value;
+    })()`);
+    await acaoVenda('Adicionar à correção');
+    await waitFor(() => a.ev("document.querySelectorAll('input[name^=editarQuantidade-]').length === 2"), 'Item incluído no rascunho');
+    await a.ev(`(() => {
+      const campo = document.querySelector('[name="editarQuantidade-${alternativaEstoque}"]');
+      campo.value = '2'; campo.dispatchEvent(new Event('input', {bubbles:true}));
+      const botoes = [...document.querySelectorAll('main button')].filter(b=>b.textContent.trim()==='Remover item');
+      botoes[0].click();
+    })()`);
+    await waitFor(() => a.ev("document.querySelector('main')?.textContent.includes('Retorno previsto de 1 un.') && document.querySelector('main')?.textContent.includes('Saída prevista de 2 un.')"), 'Prévia da substituição e quantidade');
+    assert.ok(await a.ev('document.documentElement.scrollWidth <= innerWidth'));
+    await preencherMotivo('Substituição da variante');
+    await acaoVenda('Salvar correção');
+    await waitFor(() => a.ev("document.querySelector('main [role=alert]')?.textContent.includes('unidades livres suficientes')"), 'Estoque insuficiente mantém formulário');
+    assert.equal(await a.ev(`document.querySelector('[name="editarQuantidade-${alternativaEstoque}"]').value`), '2');
+    const abastecida = await a.ev(`(async id => {
+      const {requestToken}=await fetch('/api/auth/csrf').then(r=>r.json());
+      return (await fetch('/api/admin/estoque/produtos-acabados/variantes/'+id+'/entradas',{method:'POST',
+        headers:{'Content-Type':'application/json','X-XSRF-TOKEN':requestToken,'Idempotency-Key':crypto.randomUUID()},
+        body:JSON.stringify({tipo:'EntradaManual',quantidade:2,condicaoDestino:'Vendavel',semControleValidade:true,motivo:'Ensaio de correção'})
+      })).status;
+    })(${JSON.stringify(alternativaEstoque)})`);
+    assert.equal(abastecida, 201);
+    await preencherMotivo('Substituição da variante');
+    await acaoVenda('Salvar correção');
+    await waitFor(() => a.ev("document.querySelector('main')?.textContent.includes('Venda com correções registradas') && !document.querySelector('[name=editarMotivo]')"), 'Substituição gravada');
     await acaoVenda('Cancelar venda');
     await waitFor(() => a.ev("!!document.querySelector('textarea[name=motivo]')"), 'Formulário de cancelamento');
     await a.ev(`(() => {
@@ -1947,7 +1992,7 @@ try {
     await acaoVenda('Confirmar cancelamento');
     await waitFor(() => a.ev("document.querySelector('main').textContent.includes('baixa compensada')"), 'Baixa compensada no cancelamento');
     await acaoVenda('Consultar histórico');
-    await waitFor(() => a.ev("document.querySelector('main').textContent.includes('Cancelamento · Revisão 1')"), 'Revisão de cancelamento');
+    await waitFor(() => a.ev("document.querySelector('main').textContent.includes('Cancelamento · Revisão 2') && document.querySelector('main').textContent.includes('Substituição da variante')"), 'Revisão de substituição e cancelamento');
     console.log('Venda externa: cancelamento e revisão terminal conferidos.');
     await c.ir('/admin/vendas-externas/' + vendaId);
     await waitFor(() => c.ev(`location.pathname === '/admin/login'`), 'Cliente acessou a rota administrativa de venda');

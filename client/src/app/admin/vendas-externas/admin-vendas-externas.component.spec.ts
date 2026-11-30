@@ -154,7 +154,7 @@ describe('AdminVendasExternasComponent', () => {
     })));
     await render();
     await click('Editar venda');
-    expect(fixture.nativeElement.querySelector('[name*=quantidade]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[name^=editarQuantidade-]').value).toBe('2');
     await field('editarPreco-item-1', '1000');
     await field('editarMotivo', 'Preço digitado incorretamente');
     const confirmar = () => fixture.nativeElement.querySelector('[name=confirmarEdicao]') as HTMLInputElement;
@@ -181,6 +181,42 @@ describe('AdminVendasExternasComponent', () => {
     expect(routes.find((rota) => rota.path === 'admin/vendas-externas/:id')?.canActivate).toContain(
       adminAuthGuard,
     );
+  });
+
+  it('envia a substituição com a quantidade e mantém o rascunho se faltar estoque', async () => {
+    idDireto = id;
+    api.detalhe.mockReturnValue(of({
+      ...venda,
+      itens: [{ id: 'item-1', produtoId: 'p1', varianteId: 'v1', nomeProduto: 'Sabonete',
+        nomeVariante: 'Lavanda', quantidade: 2, precoUnitarioCentavos: '1200',
+        descontoCentavos: '0', subtotalCentavos: '2400' }],
+    }));
+    api.enviar.mockReturnValueOnce(throwError(() => new HttpErrorResponse({
+      status: 409, error: { codigo: 'estoque_inelegivel', detail: 'Não há unidades livres suficientes.' },
+    })));
+    await render();
+    await click('Editar venda');
+    expect(button('Remover item')?.disabled).toBe(true);
+    await field('editarNovaVariante', 'v2');
+    await click('Adicionar à correção');
+    await field('editarQuantidade-v2', '3');
+    await click('Remover item');
+    const texto = () => (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(texto()).toContain('Saída prevista de 3 un.');
+    expect(texto()).toContain('Retorno previsto de 2 un.');
+    await field('editarMotivo', 'Variante registrada incorretamente');
+    fixture.nativeElement.querySelector('[name=confirmarEdicao]').click();
+    await update();
+    await click('Salvar correção');
+    expect(api.enviar).toHaveBeenCalledWith(expect.objectContaining({
+      tipo: 'editar', versao, corpo: expect.objectContaining({
+        itensCorrigidos: [{ produtoId: 'p2', varianteId: 'v2', quantidade: 3,
+          precoUnitarioCentavos: '500', descontoCentavos: '0' }],
+      }),
+    }));
+    expect(texto()).toContain('Não há unidades livres suficientes.');
+    expect(fixture.nativeElement.querySelector('[name=editarQuantidade-v2]').value).toBe('3');
+    expect(sessionStorage.getItem(storageKey)).toBeNull();
   });
 
   it.each([true, false])('carrega a venda por URL direta (existe: %s)', async (existe) => {

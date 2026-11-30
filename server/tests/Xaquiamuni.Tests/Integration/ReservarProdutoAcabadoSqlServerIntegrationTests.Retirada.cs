@@ -16,7 +16,8 @@ public sealed partial class ReservarProdutoAcabadoSqlServerIntegrationTests
         await using var database = await SqlServerTestDatabase.CreateAsync();
         await using var context = database.CreateVerificationContext();
         var variante = await CriarVarianteAsync(context);
-        var lote = (await EntrarAsync(context, variante.Id, 3)).Lote!;
+        var hojeSql = DateOnly.FromDateTime((await LerUtcSqlAsync(context)).UtcDateTime);
+        var lote = (await EntrarAsync(context, variante.Id, 3, hojeSql.AddDays(3))).Lote!;
         var pedido = Guid.NewGuid();
         var reserva = Assert.Single((await CasoDeUso(context).ExecuteAsync(new(pedido, variante.Id, 2))).Reservas);
         Assert.Equal(TransicaoReservasStatus.Sucesso, await Repositorio(context).ConfirmarCompromissoAsync(pedido));

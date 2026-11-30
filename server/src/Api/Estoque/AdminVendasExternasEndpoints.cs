@@ -82,6 +82,8 @@ public static class AdminVendasExternasEndpoints
             VendaExternaStatus.VersaoDesatualizada => Results.Problem(statusCode: 409,
                 detail: "A venda mudou. Recarregue os dados e revise a operação.",
                 extensions: new Dictionary<string, object?> { ["codigo"] = "versao_desatualizada" }),
+            VendaExternaStatus.EstoqueInelegivel => Results.Problem(statusCode: 409, detail: resposta.Erro,
+                extensions: new Dictionary<string, object?> { ["codigo"] = "estoque_inelegivel" }),
             VendaExternaStatus.Conflito => Results.Problem(statusCode: 409, detail: resposta.Erro),
             _ => Invalida(resposta.Erro ?? "Confira os dados da venda."),
         };
