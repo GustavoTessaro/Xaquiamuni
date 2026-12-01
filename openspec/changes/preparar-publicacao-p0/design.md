@@ -47,6 +47,22 @@ A ausência explícita de `ASPNETCORE_ENVIRONMENT` nas configurações do portal
 
 Todos os critérios documentais da tarefa 2.2 estão registrados: Linux/.NET 10/F1, hostname padrão HTTPS, região, settings de runtime reportados e limitação de slots. O status `Problemas Detectados`, o Health Check não configurado e a ausência de app settings são mantidos como avisos/pendências, sem serem tratados como causa diagnosticada ou como validação da aplicação.
 
+### Evidências da tarefa 2.3 — Key Vault e Data Protection
+
+As observações abaixo foram verificadas manualmente pelo responsável no portal e fornecidas nesta tarefa. Não houve consulta direta ao Azure nesta sessão.
+
+| Área | Evidência reportada | Limite da evidência |
+| --- | --- | --- |
+| Key Vault | `xaquiamuni-keyvault`, Canada Central, com modelo de autorização Azure RBAC | A configuração foi reportada; não foi reconsultada nesta sessão |
+| Chave de Data Protection | `xaquiamuni-data-protection`, RSA 2048 bits; uma versão habilitada; sem datas de ativação ou expiração; Encrypt, Decrypt, Sign, Verify, Wrap Key e Unwrap Key habilitados | Não comprova uso pela aplicação nem retenção/recuperação efetiva |
+| Rotação | Rotação automática desabilitada | A política futura e a preservação das versões antigas ainda precisam ser definidas |
+| Identidade e RBAC | `AppWebXaquiamuni` tem Managed Identity SystemAssigned; no IAM do Key Vault foi observada a role `Key Vault Crypto Service Encryption User`, membro do tipo identidade gerenciada, escopo “este recurso” (Key Vault), sem condições | A correspondência exata entre os Object IDs da identidade do App Service e do membro da atribuição não foi comprovada |
+| Rede | Acesso público permitido de todas as redes; sem restrições de firewall e sem Private Endpoint | A compatibilidade potencial com F1 não comprova conectividade real; exposição pública deve ser revista antes de produção |
+
+A URI versionless informada, derivada do identificador observado, é `https://xaquiamuni-keyvault.vault.azure.net/keys/xaquiamuni-data-protection`. Ela corresponde ao formato exigido por `ProductionWebSecurity`: HTTPS, endpoint `vault.azure.net` e caminho `keys/{nome-da-chave}`, sem versão, query ou fragmento. A aplicação usa `ManagedIdentityCredential` e, sem `DataProtection:ManagedIdentityClientId`, seleciona a identidade SystemAssigned. O código também exige `DataProtection:KeyRingBlobUri`: o key ring é persistido no Blob e protegido com a chave do Key Vault. A URI informada não comprova conectividade, autorização efetiva ou operações criptográficas pela aplicação.
+
+**Pendências operacionais:** confirmar que o Object ID da atribuição corresponde exatamente à identidade SystemAssigned do App Service; validar conectividade real e compatibilidade efetiva da role com Data Protection; revisar a exposição pública do Key Vault antes de produção; definir a política futura de rotação e preservar versões antigas enquanto forem necessárias para descriptografar o key ring. Nenhum segredo ou material criptográfico foi registrado e nenhuma configuração foi alterada. Os critérios documentais da tarefa 2.3 estão registrados; isso não comprova a integração operacional nem prontidão para publicação.
+
 ### Isolamento necessário
 
 | Dimensão | Homologação inicial com os recursos existentes | Produção futura | Evidência pendente / bloqueio |
