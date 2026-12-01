@@ -366,18 +366,22 @@ O aceite automatizado é local. A homologação manual foi adiada. Permanecem ci
 
 ## ☁️ Publicação e infraestrutura
 
-**Estado atual: publicação planejada, ainda não validada.**
+**Arquitetura aprovada para homologação inicial; implementação e publicação ainda não validadas.**
 
 ```mermaid
 flowchart LR
-    U[Navegador] -->|HTTPS| V[Vercel - Angular]
-    V -->|Proxy /api| A[Azure App Service - .NET]
+    U[Navegador] -->|HTTPS, hostname padrão| A[Azure App Service Linux F1<br/>Angular + ASP.NET Core .NET 10]
     A --> S[(Azure SQL Database)]
-    A -.-> B[Azure Blob Storage em avaliação]
+    A --> B[Azure Blob Storage]
+    A --> K[Key Vault via Managed Identity]
     A --> R[Resend]
 ```
 
-A proposta prevê o domínio `xaquiamuni.com.br` e o subdomínio `api.xaquiamuni.com.br`, sujeitos a registro e configuração. A topologia de proxy busca preservar a mesma origem das requisições no navegador. Persistência de imagens, Data Protection, provisionamento ADMIN, migrations, DNS, segurança e disponibilidade dos workers precisam ser validados antes da operação real.
+O build Angular de produção será servido pelo ASP.NET Core no mesmo hostname HTTPS; as chamadas do frontend continuam relativas a `/api`, preservando cookies e antiforgery sem CORS entre frontend e API. Os fontes `client/` e `server/` permanecem separados. A existência de recursos Azure informada pelo responsável não comprova integração, configuração, isolamento ou publicação validados.
+
+Esta topologia não usa Vercel nem Static Web Apps, e não autoriza excluir recursos existentes. O hostname padrão será usado inicialmente. Domínio personalizado e planos pagos foram adiados. O App Service F1 não oferece deployment slots nem domínio personalizado; o plano de staging isolado não pode presumir slots nem criar recursos sem autorização específica. Limites do F1 e possíveis atrasos de workers precisam ser avaliados. Homologação inicial não é aceite para operação comercial.
+
+A publicação unificada, CI, segurança de forwarded headers, SQL, Blob, Key Vault, Managed Identity, secrets, schema e bootstrap seguro do primeiro ADMIN ainda precisam ser implementados ou validados conforme as tarefas da change OpenSpec [`preparar-publicacao-p0`](openspec/changes/preparar-publicacao-p0/tasks.md). Os gates SQL e Chrome não são considerados aprovados; não execute migrations nem use bases compartilhadas. O estado atual e os bloqueios estão detalhados no [TDD](docs/tdd.md#arquitetura-aprovada-para-homologação-inicial).
 
 ## 🤖 Agentes de desenvolvimento
 

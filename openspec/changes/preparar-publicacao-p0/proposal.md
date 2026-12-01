@@ -1,34 +1,26 @@
-# Proposta: Avançar a publicação segura do Xaquiamuni
+# Proposta: avançar a publicação segura do Xaquiamuni
 
-## Why
+## Motivo
 
-Os recursos Azure listados pelo responsável foram criados manualmente, mas sua existência não comprova integração ou prontidão para produção. O PRD e o TDD ainda tratam a publicação como pendente; é necessário converter as prioridades da F14 em uma sequência prática, separando verificações locais, ações manuais e bloqueios que impedem staging ou vendas reais.
+A publicação inicial deve seguir a arquitetura aprovada para homologação: Angular e API ASP.NET Core no mesmo Azure App Service Linux .NET 10 F1, com o hostname padrão e chamadas same-origin. A existência de recursos Azure informada pelo responsável não comprova configuração, isolamento ou integração validados.
 
-## What Changes
+## O que muda
 
-- Organizar o percurso desde a validação local de Release até staging, publicação técnica e aceite comercial, mantendo o proxy Vercel `/api` para Azure App Service como arquitetura proposta no TDD.
-- Tratar `Grupo_Recurso_XAQUIAMUNI`, `AppWebXaquiamuni`, `XaquiamuniService`, `xaquiamunidb`, `XaquiamuniDB` e `xaquiamunistorage` como recursos existentes conforme informado pelo responsável, sem declarar configuração, integração, schema ou acesso validados.
-- Tornar explícitos os pré-requisitos Azure ainda não confirmados, incluindo identidade gerenciada, Key Vault/Data Protection, containers Blob distintos, permissões SQL, isolamento de staging e bootstrap seguro do primeiro ADMIN.
-- Separar tarefas que o Copilot pode executar localmente ou preparar de ações do responsável nos portais Azure, Vercel, Registro.br e Resend.
-- Preservar as regras de inventário e alvos descartáveis SQL, sequência SQL→Chrome, proteção de segredos e aprovação humana para cada ação externa ou etapa de execução.
-- Manter F14.1.6.2.3 e F14.1.7 em espera; não presumir aprovados os gates de autenticação Google, manter a integração desativada em produção e não incluí-la como pré-requisito de publicação.
+- Substituir no planejamento a hospedagem separada do frontend por uma publicação unificada no App Service; manter `client/` e `server/` como fontes separadas.
+- Planejar a SPA Angular servida pelo ASP.NET Core, preservando `/api`, `/health`, cookies, antiforgery e as integrações existentes com SQL, Blob Storage, Key Vault e Managed Identity.
+- Atualizar PRD, TDD, README e as tarefas desta change, com critérios verificáveis para roteamento SPA, pacote publicado, CI, segurança de proxies e homologação.
+- Planejar staging isolado sem depender de deployment slots do F1. Nenhum recurso será criado, excluído ou acessado durante este alinhamento.
+- Manter domínio personalizado, promoção comercial e configuração de produção fora da homologação inicial; não presumir aprovação de gates, migrations ou deploy.
+- Preservar os controles de inventário SQL, bancos descartáveis, execução sequencial dos gates e proteção de segredos estabelecidos em `AGENTS.md`.
 
 ## Capabilities
 
-### New Capabilities
+Nenhuma capability spec será criada ou alterada nesta change (`skip_specs: true`): PRD e TDD continuam sendo as referências normativas.
 
-Nenhuma. Esta change planeja configuração e operação da publicação, sem alterar comportamento de produto; `.openspec.yaml` mantém `skip_specs: true`.
+## Impacto
 
-### Modified Capabilities
-
-Nenhuma.
-
-## Impact
-
-- O plano poderá requerer configuração de deploy da SPA (incluindo rewrite de mesma origem para `/api`), pacote de publicação da API e documentação operacional. Não há configuração `vercel.json` nem workflow/script de deploy identificado no repositório.
-- A configuração em produção exige valores protegidos e recursos externos: identidade gerenciada, Key Vault e chave de Data Protection, armazenamento privado, SQL dedicado, domínio HTTPS e sender Resend. Os valores secretos não serão copiados para artefatos nem solicitados ao Copilot.
-- O código de produção exige `DataProtection:KeyVaultKeyUri`; Key Vault não consta na lista de recursos reportados. Sua existência deve ser confirmada manualmente e, se ausente, provisionada pelo responsável antes de iniciar a API em Production.
-- O provisionador ADMIN existente é local; o primeiro ADMIN em Azure permanece pendente no TDD. Se a publicação exigir novo comportamento de bootstrap, ele requer change OpenSpec separada e aprovação.
-- O TDD prevê ensaio de migrations em staging, mas `AGENTS.md` proíbe migrations em homologação e produção. Essa divergência e o inventário SQL conhecido precisam de resolução humana antes de qualquer gate ou aplicação de schema.
-- Referências: [PRD — Limitações e planejamento](../../../docs/prd.md#limitações-e-planejamento), [TDD — Arquitetura pretendida para a publicação e prioridades](../../../docs/tdd.md#arquitetura-pretendida-para-a-publicação), [TDD — Segurança e provisionamento](../../../docs/tdd.md#segurança) e [AGENTS.md](../../../AGENTS.md).
-- Esta alteração revisa apenas o planejamento. Não implementa código, não acessa recursos reais, não executa gates ou migrations e não autoriza deploy.
+- Esta revisão altera somente documentos e planejamento. Não autoriza implementação, alteração de configuração, workflow, migration, acesso Azure/SQL ou deploy.
+- A implementação planejada poderá afetar o pipeline de build/publicação, `Program.cs`, testes da API e um workflow de CI, sempre em tarefas futuras aprovadas.
+- O App Service F1 não oferece slots de deployment nem domínio personalizado; o hostname padrão será usado na homologação. O F1 tem recursos compartilhados e limitações operacionais para workers; homologação não equivale a aceite comercial.
+- Recursos reportados como existentes: App Service `AppWebXaquiamuni`, plano `XaquiamuniService`, SQL Server `xaquiamunidb`, banco `XaquiamuniDB`, Key Vault `xaquiamuni-keyvault`, Storage Account `xaquiamunistorage` e Static Web App `xaquiamuni-frontend`. Esses dados são declarações do responsável, não validações; a Static Web App não integra a arquitetura aprovada e nenhum recurso existente deve ser removido.
+- Permanecem pendentes a comprovação de isolamento dos alvos de homologação, permissões e configurações Azure, schema SQL, política de migrations, proxies confiáveis, secrets, bootstrap ADMIN e comportamento de workers.

@@ -1,6 +1,6 @@
 # PRD — Xaquiamuni Produtos Naturais
 
-**Versão 0.29 · consolidação F13.3 · estado do produto até a F13.2**
+**Versão 0.30 · planejamento de publicação revisado · estado do produto até a F13.2**
 
 O Xaquiamuni é um Trabalho de Conclusão de Curso da Academia do Programador. O MVP tem aceite funcional automatizado em ambiente local isolado. A homologação manual F12.8.13 foi adiada. A publicação e o aceite para vendas reais permanecem pendentes. O desenho técnico e os procedimentos estão no [TDD](tdd.md).
 
@@ -117,8 +117,8 @@ A F12.8.12 é o aceite funcional automatizado local. A F13.2 validou os dois mod
 - **Equipe e sessões.** Funcionário/Ajudante e revogação administrativa seletiva de sessões são evolução futura.
 - **Financeiro.** Estorno financeiro geral, devoluções bancárias e reversão ampla após conclusão estão ausentes. Definir o procedimento operacional de exceção antes de vender.
 - **Escopo futuro.** Pagamentos integrados, automação de frete, encomendas pelo site, integração com canais externos, kits de venda, análises avançadas e migração automatizada do Trienta dependem de aprovação. O escopo atual também não inclui marketplace ou emissão fiscal automática.
-- **Publicação.** A proposta F14 usa Vercel, Azure App Service, Azure SQL Database, avaliação de Blob Storage e Resend. Os nomes pretendidos são `xaquiamuni.com.br` e `api.xaquiamuni.com.br`. Domínio, serviços e deploy ainda dependem de preparação e validação em staging.
-- **Próximos gates.** F13.4 prepara o README. A F12.8.13 está adiada. Validação comercial e operação real continuam pendentes.
+- **Publicação.** A arquitetura aprovada para homologação inicial reúne Angular e API ASP.NET Core no Azure App Service Linux .NET 10 F1, sob o hostname HTTPS padrão e mesma origem para `/api`. O build Angular deve ser servido pela API sem unir `client/` e `server/`. Azure SQL, Blob Storage, Key Vault e Managed Identity permanecem no desenho, mas existência reportada não comprova integração configurada ou validada. Implementação, isolamento de staging, configurações, schema e deploy continuam pendentes. Vercel, Static Web Apps e domínio personalizado não fazem parte desta arquitetura; recursos existentes não devem ser removidos e nenhum plano pago está aprovado. Limitações do F1 para slots, domínio e workers devem ser consideradas; homologação inicial não é aceite para operação comercial.
+- **Próximos gates.** A F12.8.13 está adiada. A implementação e homologação da arquitetura de publicação dependem de aprovação explícita de cada etapa e dos bloqueios documentados no TDD e na change OpenSpec. Validação comercial e operação real continuam pendentes.
 
 ## Rastreabilidade e histórico
 

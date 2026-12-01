@@ -1,6 +1,6 @@
 # TDD — Xaquiamuni Produtos Naturais
 
-**Versão 3.7 · consolidação F13.3 · implementação até a F13.2**
+**Versão 3.8 · arquitetura de publicação aprovada para homologação inicial · implementação até a F13.2**
 
 O [PRD](prd.md) descreve finalidade, escopo e regras do produto. Este documento registra a implementação, os ambientes locais, os resultados aceitos e a proposta de publicação. A demonstração local está validada. A homologação manual F12.8.13 foi adiada e o ambiente de produção ainda não foi publicado.
 
@@ -223,36 +223,45 @@ $env:XAQUIAMUNI_RUN_CHROME_E2E = '1'
 dotnet test server/tests/Xaquiamuni.Tests -c Release --filter 'FullyQualifiedName~SmokeCompraChromeTests.Demonstracao'
 ```
 
-## Arquitetura pretendida para a publicação
+## Arquitetura aprovada para homologação inicial
 
-**Proposta F14, sujeita a staging.** Vercel, Azure App Service, Azure SQL Database, Blob Storage e os domínios pretendidos não foram provisionados ou validados nesta etapa.
+**Decisão aprovada para homologação inicial; implementação e validação no Azure pendentes.** Angular e API ASP.NET Core serão publicados no mesmo Azure App Service Linux .NET 10 F1, usando inicialmente o hostname HTTPS padrão. O navegador e `/api` compartilham a mesma origem. Vercel e Static Web Apps não fazem parte da topologia aprovada; recursos já existentes não devem ser removidos. Domínio próprio e plano pago foram adiados. A homologação não representa aceite automático para operação comercial.
 
 ```mermaid
 flowchart LR
-    B["Navegador"] -->|"HTTPS xaquiamuni.com.br"| V["Vercel com SPA Angular"]
-    V -->|"Proxy de mesma origem para /api"| A["Azure App Service .NET 10"]
-    N["api.xaquiamuni.com.br como destino pretendido"] -.-> A
+    B["Navegador"] -->|"HTTPS, hostname padrão"| A["Azure App Service Linux F1<br/>Angular SPA + ASP.NET Core .NET 10"]
     A --> S["Azure SQL Database"]
-    A -.-> I["Azure Blob Storage privado em avaliação"]
+    A --> I["Azure Blob Storage privado"]
+    A --> K["Key Vault via Managed Identity"]
     A --> R["Resend"]
 ```
 
-Manter `/api` na origem que serve a SPA reduz alterações no transporte atual de cookies e CSRF. Separar a infraestrutura preserva o modelo de mesma origem no navegador. Uma chamada direta entre os subdomínios seria cross-origin, ainda que same-site sob HTTPS. URLs temporárias de Vercel e Azure podem também ser cross-site. Validar a topologia proposta em staging com origens, cookies, `Set-Cookie`, headers antifalsificação, cache privado, upload, download, redirecionamentos e fallback SPA. Configurar TLS, DNS e forwarded headers apenas para a cadeia de proxies confiáveis.
+Os nomes de recursos Azure registrados no planejamento foram informados pelo responsável. Sua existência não valida runtime, isolamento, schema, identidade, RBAC, rede, segredo, integração ou publicação. Nenhum recurso foi consultado nesta revisão. O F1 não oferece deployment slots nem domínio personalizado; staging isolado precisa ser planejado sem presumir slot e sem criar recursos até autorização específica. CPU compartilhada, limites do plano e reinícios podem atrasar workers de expiração, e-mail e limpeza; medir e documentar esses efeitos antes de qualquer aceite comercial.
 
-Publicar apenas a API. Configurar chaves persistentes de Data Protection protegidas e com estratégia para reinícios, escala e slots. Definir primeiro ADMIN seguro, identidade de execução com privilégio mínimo, segredos, origem pública HTTPS, domínio remetente confirmado e configuração Resend. Ensaio Azure SQL deve cobrir migrations, locks, triggers, índices, RCSI, restauração em base nova e rollback operacional. Usar identidade separada para aplicar esquema. Definir armazenamento durável de imagens e coordenação com a retenção do backup SQL. Para Blob, avaliar provedor privado com identidade gerenciada preservando leitura pela API e limpeza idempotente. `/health` atual mede processo. Readiness com dependências e monitoramento dos workers são requisitos do destino. Plano de hospedagem, custos comerciais, `Always On`, retenção, região e capacidade precisam ser definidos antes da operação.
+O build Angular de produção (`client/dist/xaquiamuni/browser`) deve ser incluído no artefato publicável da API e servido como arquivo estático pelo ASP.NET Core. Os códigos-fonte permanecem em `client/` e `server/`. Configurar static files e fallback de SPA de modo que `/` e rotas Angular retornem `index.html`, enquanto `/api` desconhecido continua 404 e `/health`/rotas de health preservam os contratos JSON existentes. `index.html` deve revalidar; conteúdo privado continua `no-store`; assets versionados podem usar cache longo. Não alterar métodos, autenticação, autorização, cookies ou antiforgery das APIs.
+
+A mesma origem preserva o cookie `__Host-` (`Secure`, `HttpOnly`, `SameSite=Lax`) e os tokens antifalsificação sem exigir CORS para o frontend. O fluxo deve ser exercitado contra o host padrão com HTTPS, inclusive login/logout, `Set-Cookie`, mutação protegida, redirecionamentos e cache.
+
+`ProductionWebSecurity` deve continuar aceitando somente `X-Forwarded-For` e `X-Forwarded-Proto` de fontes explicitamente confiáveis. Verificar o peer/rede de entrada no ambiente autorizado antes de configurar a allowlist; não usar curingas, confiar em qualquer proxy ou definir `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`. As faixas de proxy publicadas pela plataforma são hipótese sujeita a validação. Não confundir proxies de entrada com IPs de saída que podem ser usados em regras de firewall SQL.
+
+O CI planejado executa build, testes e inspeção do pacote sem deploy automático ou credenciais Azure em PR. Deploy deve ser uma etapa protegida e separada, mediante autorização concreta. SQL, Blob, Key Vault, Data Protection e Managed Identity seguem com privilégio mínimo; imagens e key ring usam armazenamento privado separado. O runtime SQL não recebe papel administrativo nem permissão de alteração de schema permanente. Segredos são inseridos pelo responsável via referências protegidas, nunca no Git, chat ou logs.
+
+Nenhum gate SQL ou migration pode iniciar enquanto persistirem a divergência do inventário de bases (30 informadas versus 27 protegidas e 12 de origem inconclusiva) e o conflito documental sobre migrations em ambientes reais. Quando autorizado, gates SQL usam somente banco descartável criado pela fixture, ausente do inventário antes da execução, com inventário nominal antes e depois. SQL e Chrome são sequenciais; Chrome só inicia após o gate SQL terminar. A política atual não autoriza migrations em staging ou produção.
+
+Readiness, `/health/live`, navegação SPA, APIs, proxies, cookies/CSRF, cache, imagens e e-mail devem ser verificados em alvo isolado com dados sintéticos e autorização específica. Preservar os seis temas públicos, modos ADMIN e viewports de 375 px e 1280 px. Para produção, ainda são bloqueadores: schema e procedimento autorizado, bootstrap seguro do primeiro ADMIN, configuração/segredos, recuperação, workers, alertas, licença do catálogo IBGE e aceite da responsável.
 
 ## Prioridades e histórico
 
 | Prioridade | Pendências |
 | --- | --- |
-| P0 · publicação segura | Validar proxy, cookies, CSRF, cache, TLS e headers. Definir provisionamento ADMIN, segredos, Data Protection, imagens duráveis, migrations e recuperação em staging. |
-| P1 · antes da operação comercial | DNS, remetente Resend e URLs públicas, operação contínua dos workers, readiness, alertas, restauração ensaiada, dados reais e aceite da responsável. Confirmar licença do IBGE antes da redistribuição pública. Definir procedimento de devolução e exceções comerciais. |
+| P0 · homologação inicial | Implementar hospedagem SPA no App Service, artefato unificado e CI sem deploy automático; validar proxies, cookies, antiforgery, cache, HTTPS, Key Vault, Managed Identity, SQL/Blob e isolamento de staging. Só executar gates SQL/Chrome após desbloqueio e sequencialmente. |
+| P1 · antes da operação comercial | Schema e política de migrations aprovados, bootstrap ADMIN seguro, remetente Resend, continuidade/alertas dos workers, readiness, restauração ensaiada, dados reais e aceite da responsável. Confirmar licença do IBGE antes da redistribuição pública. Definir procedimento de devolução e exceções comerciais. |
 | P2 · após a banca | Cinco avisos Angular, descompasso EF CLI, revisão visual humana e acessibilidade. Preservar referência de 27 bases e registrar origem inconclusiva das 12 adicionais sem acessá-las. |
 | P3 · evolução | Funcionário/Ajudante, revogação seletiva, estorno financeiro, reversões após conclusão e melhorias avançadas. Rate limiting distribuído passa a requisito se houver escala sem proteção equivalente na borda. |
 
 Os cinco avisos Angular do baseline são bundle inicial de **570,70 kB** para limite de **500 kB** e CSS de `admin-workspace` **4,37 kB**, `store-home` **4,50 kB**, `produto-detalhe` **4,80 kB** e `store-header` **5,78 kB**, com limite de **4 kB** por estilo.
 
-A F13.3 consolida o desenho vigente ao fim da F13.2. As tabelas de decisões, contratos e gates históricos anteriores permanecem consultáveis com `git show dd1ead4:docs/tdd.md`. O próximo documento planejado é o README da F13.4. A publicação continua prevista para a F14.
+A F13.3 consolida o desenho vigente ao fim da F13.2. As tabelas de decisões, contratos e gates históricos anteriores permanecem consultáveis com `git show dd1ead4:docs/tdd.md`. A decisão arquitetural de publicação foi registrada no planejamento após a F13.3; isso não altera o estado de implementação até F13.2, não conclui gates e não aprova o início de uma etapa de implementação da F14.
 
 ## F14.1.6.2 · Autenticação Google
 
