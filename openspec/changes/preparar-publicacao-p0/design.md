@@ -16,7 +16,7 @@ Por instrução explícita do responsável em 2026-12-01, os recursos existentes
 | --- | --- | --- | --- | --- | --- | --- |
 | `Grupo_Recurso_XAQUIAMUNI` | Resource group | Agrupar recursos Azure informados | Escopo da homologação; não é, por si só, uma fronteira de isolamento | Assinatura, região e recursos membros | Nome reportado pelo responsável em F14 e registrado na change | Associação real dos recursos, políticas, região, RBAC e se o grupo também contém recursos de produção |
 | `XaquiamuniService` | App Service Plan | Hospedar o App Service F1 | Homologação inicial | `AppWebXaquiamuni`, SKU, região e quotas | Nome e plano F1 reportados pelo responsável | Associação efetiva, região, quotas e outros aplicativos no plano |
-| `AppWebXaquiamuni` | Azure App Service | Hospedar a API e a SPA unificadas | Homologação inicial somente; não compartilhar com produção | App Service Plan, build/pacote, hostname, settings, Managed Identity, SQL, Blob, Key Vault e serviços habilitados | Linux, .NET 10, F1, hostname padrão e identidade SystemAssigned foram reportados pelo responsável | Tráfego/uso atual, hostname e HTTPS efetivos, settings, slot, restrições de acesso, runtime implantado e vínculo ao plano |
+| `AppWebXaquiamuni` | Azure App Service | Hospedar a API e a SPA unificadas | Homologação inicial somente; não compartilhar com produção | App Service Plan, build/pacote, hostname, settings, Managed Identity, SQL, Blob, Key Vault e serviços habilitados | Capturas do portal relatadas pelo responsável: Linux, .NET 10 LTS, plano `XaquiamuniService` F1, Canada Central, SystemAssigned, hostname padrão e HTTPS Only habilitado; detalhes complementares registrados abaixo. Sem nova verificação em tempo real nesta tarefa | Ambiente ASP.NET Core efetivo em execução, causa do status `Problemas Detectados`, tráfego/uso atual, restrições de acesso, runtime efetivamente implantado e vínculo do plano além do informado |
 | `xaquiamunidb.database.windows.net` (`xaquiamunidb`) | Azure SQL Server | Servir a conexão ao banco da aplicação | Dependência SQL da homologação, sem designação para produção | Banco `XaquiamuniDB`, firewall, autenticação, principal de execução e rede do App Service | Nome do servidor e firewall com 13 IPs de saída reportados | Regras/IPs atuais, bancos associados, acesso efetivo, principal usado pela aplicação e possibilidade de o servidor atender produção |
 | `XaquiamuniDB` | Azure SQL Database | Persistência da aplicação | Homologação inicial somente; dados sintéticos, sem clientes reais | SQL Server, schema/migrations, autenticação, firewall e identidade/principal SQL | Nome do banco reportado; usuário externo `AppWebXaquiamuni` com `db_datareader` e `db_datawriter` foi reportado | Conteúdo/classificação dos dados, schema, migrations aplicadas, mapeamento do principal para Managed Identity, permissões efetivas, backup e uso atual. Não consultar até reconciliar a política/inventário SQL |
 | `xaquiamunistorage` | Storage Account | Armazenamento Blob da aplicação | Homologação inicial somente | Containers privados distintos para imagens e Data Protection, Managed Identity, rede e Key Vault | Canada Central, Standard, LRS e Hot foram reportados pelo responsável | Containers existentes, conteúdo, configuração de rede, RBAC, criptografia e se há dados/imagens de produção |
@@ -25,6 +25,27 @@ Por instrução explícita do responsável em 2026-12-01, os recursos existentes
 | `xaquiamuni-frontend` | Azure Static Web App Free | Recurso frontend provisionado anteriormente | Fora da arquitetura unificada; não usar nem excluir nesta change | Configuração própria do Static Web App | Nome e plano Free reportados anteriormente pelo responsável | Estado, vínculo a repositório, domínio e uso atual |
 | Regra de firewall SQL | Configuração de rede, não recurso independente | Permitir a saída do App Service até o SQL Server | Acesso da homologação, a confirmar | Lista efetiva de egress IPs, firewall e alvo SQL | Responsável reportou 13 IPs atuais cadastrados; os valores não são reproduzidos | Lista atual, regra correspondente ao App Service correto, atualização/rotação e restrição efetiva |
 | Principal SQL `AppWebXaquiamuni` | Usuário/principal no banco, não recurso Azure independente | Acesso de runtime ao `XaquiamuniDB` | Homologação, se confirmado; não reutilizar em produção sem avaliação | Entra ID/Managed Identity ou credencial SQL, usuário no banco e roles | Criação como usuário externo e roles `db_datareader`/`db_datawriter` reportadas | Identidade exata associada, método de autenticação usado pela API, grants efetivos e se há privilégios adicionais |
+
+### Evidências e verificações da tarefa 2.2
+
+As evidências abaixo foram fornecidas pelo responsável a partir de capturas do portal em 2026-12-01. São observações estáticas, não uma nova consulta em tempo real nem um teste da aplicação.
+
+| Propriedade | Evidência reportada |
+| --- | --- |
+| SO, stack e plano | Linux; .NET 10 (LTS); App Service Plan `XaquiamuniService` Free F1; Canada Central; uma instância; modelo de publicação Código; canal de lançamento Padrão |
+| Hostname/HTTPS | Default hostname: `appwebxaquiamuni-fpb2c9g8duanevg8.canadacentral-01.azurewebsites.net`; HTTPS Only habilitado |
+| TLS e autenticação administrativa | TLS mínimo de entrada 1.2 e SCM 1.2; autenticação básica SCM e FTP desabilitada; FTP somente FTPS |
+| Outras opções gerais | SSH habilitado; afinidade de sessão e depuração remota desabilitadas; Health Check não configurado |
+| Slots e Always On | O plano F1 não oferece deployment slots nem Always On; o portal informa que Always On exige Básico ou superior |
+| Inicialização e implantação | Comando de inicialização customizado vazio; última implantação indicada como nenhuma |
+| Estado do runtime | Portal mostra `Problemas Detectados`. A causa não foi fornecida e não é inferida nesta documentação |
+| Variáveis/configuração | Lista de configurações de aplicativo vazia; lista de cadeias de conexão vazia; `ASPNETCORE_ENVIRONMENT` não configurada explicitamente nas configurações de aplicativo |
+
+A ausência explícita de `ASPNETCORE_ENVIRONMENT` nas configurações do portal **não comprova qual ambiente ASP.NET Core a aplicação efetivamente usaria em execução**. Nenhuma inicialização ou chamada à aplicação foi feita para verificá-lo. A tarefa 2.2 registra a configuração observada, não valida health, integração SQL, schema/migrations, Storage, Key Vault, workers ou prontidão para publicação.
+
+**Impacto potencial de Always On:** como o F1 não o disponibiliza, o processo do App Service pode não permanecer continuamente ativo em períodos ociosos ou após reinícios. Workers hospedados no processo — expiração de pedidos, outbox/e-mail e limpeza de imagens — podem atrasar ou deixar trabalho pendente até o processo voltar. Isso é risco operacional, não evidência de falha observada; a execução dos workers não foi testada. Não foi feita alteração de configuração.
+
+Todos os critérios documentais da tarefa 2.2 estão registrados: Linux/.NET 10/F1, hostname padrão HTTPS, região, settings de runtime reportados e limitação de slots. O status `Problemas Detectados`, o Health Check não configurado e a ausência de app settings são mantidos como avisos/pendências, sem serem tratados como causa diagnosticada ou como validação da aplicação.
 
 ### Isolamento necessário
 
