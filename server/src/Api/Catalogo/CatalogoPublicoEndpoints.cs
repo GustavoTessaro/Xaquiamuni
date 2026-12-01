@@ -61,9 +61,11 @@ public static class CatalogoPublicoEndpoints
     }
 
     private static async Task<IResult> ListarCategoriasAsync(
+        HttpContext contexto,
         IConsultarCatalogoPublico catalogo,
         CancellationToken cancellationToken)
     {
+        contexto.Response.Headers.CacheControl = "no-store";
         var categorias = await catalogo.ListarCategoriasAsync(cancellationToken).ConfigureAwait(false);
         return Results.Ok(categorias.Select(CategoriaCatalogoPublicoResponse.From).ToArray());
     }

@@ -21,6 +21,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Xaquiamuni.Aplicacao.Autenticacao;
+using Xaquiamuni.Aplicacao.Pedidos;
 using Xaquiamuni.Dominio.Entidades;
 using Xaquiamuni.Dominio.Valores;
 using Xaquiamuni.Infraestrutura.Identidade;
@@ -36,11 +37,18 @@ internal sealed class HostE2ECompra : IAsyncDisposable
     private readonly WebApplicationFactory<Program> _factory;
     private readonly X509Certificate2 _certificado;
 
+    internal static void ConfigurarCep(IServiceCollection services, bool usarViaCep)
+    {
+        if (!usarViaCep) return;
+        services.RemoveAll<IConsultaCep>();
+        services.AddScoped<IConsultaCep>(sp => sp.GetRequiredService<ConsultaViaCep>());
+    }
+
     public HostE2ECompra(SqlServerTestDatabase banco, string angular, string temporario, RelogioJornadaCompra? relogio = null,
         bool promocoesComerciais = false, TimeProvider? relogioAplicacao = null,
         IReadOnlyDictionary<string, string>? municipiosPorCep = null,
         IReadOnlyDictionary<string, MunicipioPostal>? municipiosPostais = null, IInterceptor? interceptor = null,
-        IReadOnlyList<string>? cepsIndisponiveis = null)
+        IReadOnlyList<string>? cepsIndisponiveis = null, bool usarViaCep = false)
     {
         var alvo = new AlvoSqlE2E(banco.NomeBanco);
         alvo.ValidarConfiguracao(banco.ConexaoIsolada);
@@ -107,6 +115,7 @@ internal sealed class HostE2ECompra : IAsyncDisposable
             });
             builder.ConfigureTestServices(services =>
             {
+                ConfigurarCep(services, usarViaCep);
                 if (relogioAplicacao is not null)
                 {
                     services.RemoveAll<TimeProvider>();

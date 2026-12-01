@@ -61,9 +61,6 @@
   @if (conta?.sessionError()) {
     <p class="store-header__notice" role="status">{{ conta.sessionError() }}</p>
   }
-  @if (categoryError()) {
-    <p class="store-header__notice" role="status">{{ categoryError() }}</p>
-  }
   @if (conta?.logoutError()) {
     <p class="store-header__notice" role="alert">{{ conta.logoutError() }}</p>
   }
@@ -74,25 +71,10 @@
         >Início</a
       >
       <a [routerLink]="contexto.link('produtos')" routerLinkActive="is-active">Produtos</a>
-      <details #categoryMenu class="store-nav__categories">
+      <details #categoryMenu class="store-nav__categories" (toggle)="refreshOpenCategories(categoryMenu)">
         <summary>Categorias</summary>
         <div class="store-nav__dropdown">
-          <a [routerLink]="contexto.link()" fragment="categorias" (click)="closeNavigation()"
-            >Todas as categorias</a
-          >
-          @for (category of categories(); track category.id) {
-            <a
-              [routerLink]="contexto.link('produtos')"
-              [queryParams]="{ categoriaId: category.id }"
-              queryParamsHandling="merge"
-              (click)="closeNavigation()"
-            >
-              {{ category.nome }}
-            </a>
-          }
-          @if (!categories().length) {
-            <span>As categorias serão exibidas aqui.</span>
-          }
+          <ng-container [ngTemplateOutlet]="categoryLinks" />
         </div>
       </details>
       <a [routerLink]="contexto.link()" fragment="sobre-nos">Sobre nós</a>
@@ -104,25 +86,10 @@
     <nav aria-label="Navegação móvel da loja">
       <a [routerLink]="contexto.link()" (click)="closeNavigation()">Início</a>
       <a [routerLink]="contexto.link('produtos')" (click)="closeNavigation()">Produtos</a>
-      <details #mobileCategories class="store-mobile-nav__categories">
+      <details #mobileCategories class="store-mobile-nav__categories" (toggle)="refreshOpenCategories(mobileCategories)">
         <summary>Categorias</summary>
         <nav aria-label="Categorias da loja">
-          <a [routerLink]="contexto.link()" fragment="categorias" (click)="closeNavigation()"
-            >Todas as categorias</a
-          >
-          @for (category of categories(); track category.id) {
-            <a
-              [routerLink]="contexto.link('produtos')"
-              [queryParams]="{ categoriaId: category.id }"
-              queryParamsHandling="merge"
-              (click)="closeNavigation()"
-            >
-              {{ category.nome }}
-            </a>
-          }
-          @if (!categories().length) {
-            <span>As categorias serão exibidas aqui.</span>
-          }
+          <ng-container [ngTemplateOutlet]="categoryLinks" />
         </nav>
       </details>
       <a [routerLink]="contexto.link()" fragment="sobre-nos" (click)="closeNavigation()">Sobre nós</a>
@@ -141,3 +108,22 @@
     </nav>
   </details>
 </header>
+
+<ng-template #categoryLinks>
+  <a [routerLink]="contexto.link('produtos')" (click)="closeNavigation()">Todos os produtos</a>
+  @if (categoriesLoading()) {
+    <span role="status">Carregando categorias…</span>
+  } @else if (categoryError()) {
+    <span role="status">{{ categoryError() }}</span>
+    <button type="button" (click)="loadCategories()">Tentar novamente</button>
+  } @else {
+    @for (category of categories(); track category.id) {
+      <a [routerLink]="contexto.link('produtos')" [queryParams]="{ categoriaId: category.id }"
+        [attr.aria-current]="selectedCategory() === category.id ? 'true' : null" (click)="closeNavigation()">
+        {{ category.nome }}
+      </a>
+    } @empty {
+      <span role="status">Nenhuma categoria disponível.</span>
+    }
+  }
+</ng-template>

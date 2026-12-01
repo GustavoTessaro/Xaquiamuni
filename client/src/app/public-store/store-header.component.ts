@@ -9,6 +9,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import {
   ActivatedRoute,
@@ -18,7 +19,7 @@ import {
   RouterLinkActive,
 } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { catchError, filter, of } from 'rxjs';
+import { filter } from 'rxjs';
 import { StoreCustomerSession } from './store-customer-session.service';
 import { CarrinhoService } from './carrinho.service';
 import { CategoriaCatalogoPublico, CatalogoPublicoService } from './catalogo-publico.service';
@@ -26,7 +27,7 @@ import { StorefrontContext } from './storefront-context';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, RouterLink, RouterLinkActive],
+  imports: [FormsModule, NgTemplateOutlet, RouterLink, RouterLinkActive],
   selector: 'app-store-header',
   styleUrl: './store-header.component.css',
   templateUrl: './store-header.component.html',
@@ -35,6 +36,8 @@ export class StoreHeaderComponent implements OnInit {
   protected readonly contexto = inject(StorefrontContext);
   protected readonly categories = signal<CategoriaCatalogoPublico[]>([]);
   protected readonly categoryError = signal('');
+  protected readonly categoriesLoading = signal(false);
+  protected readonly selectedCategory = signal<string | null>(null);
   protected readonly conta = this.contexto.preview ? null : inject(StoreCustomerSession);
   protected readonly searchTerm = signal('');
   protected readonly quantidadeCarrinho = this.contexto.preview ? () => 0 : inject(CarrinhoService).quantidadeTotal;
@@ -58,19 +61,34 @@ export class StoreHeaderComponent implements OnInit {
 
     this.route.queryParamMap
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((params) => this.searchTerm.set(params.get('busca') ?? ''));
+      .subscribe((params) => {
+        this.searchTerm.set(params.get('busca') ?? '');
+        this.selectedCategory.set(params.get('categoriaId'));
+      });
 
+    this.loadCategories();
+  }
+
+  protected refreshOpenCategories(menu: HTMLDetailsElement): void {
+    if (menu.open) this.loadCategories();
+  }
+
+  protected loadCategories(): void {
+    if (this.categoriesLoading()) return;
+    this.categoriesLoading.set(true);
+    this.categoryError.set('');
     this.catalogService
       .listarCategorias()
-      .pipe(
-        catchError(() => {
-          this.categoryError.set('Não foi possível carregar as categorias agora.');
-          return of([]);
-        }),
-        takeUntilDestroyed(this.destroyRef),
-      )
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (categories) => this.categories.set(categories),
+        next: (categories) => {
+          this.categories.set(categories);
+          this.categoriesLoading.set(false);
+        },
+        error: () => {
+          this.categoryError.set('Não foi possível carregar as categorias agora.');
+          this.categoriesLoading.set(false);
+        },
       });
   }
 
@@ -122,10 +140,14 @@ export class StoreHeaderComponent implements OnInit {
     }
 
     event.preventDefault();
-    this.closeNavigation();
     if (closeCategoryMenu) {
+      this.closeNavigation();
       this.categoryMenuElement?.nativeElement.querySelector('summary')?.focus();
+    } else if (this.mobileCategories?.nativeElement.open) {
+      this.mobileCategories.nativeElement.open = false;
+      this.mobileCategories.nativeElement.querySelector('summary')?.focus();
     } else {
+      this.closeNavigation();
       this.mobileNav?.nativeElement.querySelector('summary')?.focus();
     }
   }

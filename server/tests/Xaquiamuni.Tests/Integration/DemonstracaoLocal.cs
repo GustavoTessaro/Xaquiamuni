@@ -32,7 +32,7 @@ public static class DemonstracaoLocal
         Console.CancelKeyPress += cancelarConsole;
         try
         {
-            if (args.Length != 7 || args[6] is not ("limpo" or "exemplo") ||
+            if (args.Length != 8 || args[6] is not ("limpo" or "exemplo") || args[7] is not ("viacep" or "mapas") ||
                 !Guid.TryParseExact(args[1], "N", out _) ||
                 !Path.IsPathFullyQualified(args[0]) || !File.Exists(Path.Combine(args[0], "index.html")))
                 throw new FalhaRecursoDemonstracao("Inicie pelo script Iniciar-Demonstracao.ps1.");
@@ -41,9 +41,10 @@ public static class DemonstracaoLocal
                 throw new InvalidOperationException("Chrome não encontrado. Ajuste XAQUIAMUNI_CHROME.");
             var angular = args[0];
             var comDadosExemplo = args[6] == "exemplo";
+            var usarViaCep = args[7] == "viacep";
             var inventario = await AmbienteDemonstracao.InventarioAsync();
             Console.WriteLine($"SQL inicial ({inventario.Length}): {string.Join(", ", inventario)}");
-            await using var ambiente = await AmbienteDemonstracao.CriarAsync(angular, comDadosExemplo, inventario);
+            await using var ambiente = await AmbienteDemonstracao.CriarAsync(angular, comDadosExemplo, inventario, usarViaCep);
             await VerificarDisponibilidadeAsync(ambiente.Host, angular, cancelar.Token);
             cancelar.Token.ThrowIfCancellationRequested();
             Console.WriteLine($"Sessão {args[1]} · início {args[2]}");
@@ -54,7 +55,9 @@ public static class DemonstracaoLocal
             Console.WriteLine($"Vitrine: {ambiente.Host.Origin}/");
             Console.WriteLine($"ADMIN: {ambiente.Host.Origin}/admin/login");
             Console.WriteLine($"SQL Server isolado: {ambiente.NomeBanco} · imagens: {Path.Combine(ambiente.Temporario, "imagens")}");
-            Console.WriteLine($"CEP simulado aceito: {AmbienteDemonstracao.Cep} · Vacaria/RS · Rua da Demonstração, 100, Bairro de Teste.");
+            Console.WriteLine(usarViaCep
+                ? "Consulta de CEP via ViaCEP. Somente os oito dígitos do CEP são enviados ao serviço."
+                : $"CEP simulado aceito: {AmbienteDemonstracao.Cep} · Vacaria/RS · Rua da Demonstração, 100, Bairro de Teste.");
             Console.WriteLine(comDadosExemplo
                 ? "Retirada, entrega própria fictícia, cotação postal manual e PIX fictício estão configurados. Há cadastros para testar exclusões."
                 : "Cadastre a loja pelo painel ADMIN. Use o cliente de teste ou cadastre outro pela vitrine.");
@@ -63,6 +66,8 @@ public static class DemonstracaoLocal
             Console.WriteLine("3 e-mail CLIENTE, 4 senha CLIENTE.");
             Console.WriteLine("5 copiar o próximo link local de confirmação de e-mail, 6 limpar.");
             Console.WriteLine("7 copiar o próximo link local de recuperação de senha.");
+            Console.WriteLine($"8 copiar CEP de Vacaria/RS ({AmbienteDemonstracao.CepVacaria}) para testar entrega própria.");
+            Console.WriteLine($"9 copiar CEP de Lages/SC ({AmbienteDemonstracao.CepLages}) para testar envio pelos Correios.");
             Console.WriteLine("Depois de colar, pressione 6. Para encerrar, pressione Q ou Ctrl+C.");
 
             using var navegadorCliente = AbrirChrome(chrome, ambiente, "cliente", "/");
@@ -209,6 +214,8 @@ public static class DemonstracaoLocal
                     '5' => await ambiente.ProximaConfirmacaoAsync(token),
                     '6' => "",
                     '7' => await ambiente.ProximaRecuperacaoAsync(token),
+                    '8' => AmbienteDemonstracao.CepVacaria,
+                    '9' => AmbienteDemonstracao.CepLages,
                     _ => null,
                 };
                 if (conteudo is null)
@@ -249,6 +256,8 @@ internal sealed class AmbienteDemonstracao(
 {
     private const string Prefixo = "xaquiamuni-demo-";
     internal const string Cep = "95200000";
+    internal const string CepVacaria = "95200-055";
+    internal const string CepLages = "88504-470";
     private const string Ibge = "4322509";
     internal HostE2ECompra Host { get; } = host;
     internal string Temporario { get; } = temporario;
@@ -261,7 +270,7 @@ internal sealed class AmbienteDemonstracao(
     internal sealed record DadosExemplo(ContaE2E Cliente, JornadaCompraE2E Jornada, object ProdutoPrincipal);
 
     internal static async Task<AmbienteDemonstracao> CriarAsync(string angular, bool comDadosExemplo,
-        string[]? inventarioInicial = null)
+        string[]? inventarioInicial = null, bool usarViaCep = false)
     {
         inventarioInicial ??= await InventarioAsync();
         var temporario = Directory.CreateTempSubdirectory(Prefixo).FullName;
@@ -276,8 +285,10 @@ internal sealed class AmbienteDemonstracao(
                 municipiosPostais: new Dictionary<string, MunicipioPostal>
                 {
                     [Cep] = new(Ibge, "Vacaria", "RS") { Bairro = "Bairro de Teste", Logradouro = "Rua da Demonstração" },
-                    ["88500000"] = new("4209300", "Lages", "SC")
-                }, cepsIndisponiveis: ["99999998"]);
+                    [CepVacaria.Replace("-", "")] = new(Ibge, "Vacaria", "RS") { Bairro = "Centro", Logradouro = "Rua Borges de Medeiros" },
+                    ["88500000"] = new("4209300", "Lages", "SC"),
+                    [CepLages.Replace("-", "")] = new("4209300", "Lages", "SC") { Bairro = "Santa Helena", Logradouro = "Rua Salvador" }
+                }, cepsIndisponiveis: ["99999998"], usarViaCep: usarViaCep);
             var admin = await host.CriarContaAsync(XaquiamuniRoles.Administrador);
             var cliente = await host.CriarContaAsync(XaquiamuniRoles.Cliente);
             await using var scope = host.Services.CreateAsyncScope();

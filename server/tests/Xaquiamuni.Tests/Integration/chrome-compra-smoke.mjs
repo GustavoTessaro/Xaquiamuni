@@ -305,15 +305,24 @@ try {
     await c.ir('/produtos');
     await waitFor(() => c.ev("!!document.querySelector('#catalog-title')"), 'Catálogo vazio');
     assert.deepEqual(await c.ev("fetch('/api/catalogo/categorias').then(r => r.json())"), []);
+    const abrirCategorias = () => c.ev(`(() => {
+      const menu = document.querySelector('.store-nav__categories');
+      if (!menu.open) menu.querySelector('summary').click();
+    })()`);
+    await abrirCategorias();
+    await waitFor(() => c.ev("document.querySelector('.store-nav__dropdown').textContent.includes('Nenhuma categoria disponível')"),
+      'Menu público vazio');
+    await c.ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
 
-    const requisitar = (navegador, rota, metodo = 'GET', corpo) => navegador.ev(
-      '(async ([rota, method, corpo]) => {' +
+    const requisitar = (navegador, rota, metodo = 'GET', corpo, versao) => navegador.ev(
+      '(async ([rota, method, corpo, versao]) => {' +
       "const headers = { 'Content-Type': 'application/json' };" +
+      "if (versao) headers['If-Match'] = JSON.stringify(versao);" +
       "if (method !== 'GET') {" +
       "headers['X-XSRF-TOKEN'] = (await fetch('/api/auth/csrf').then(r => r.json())).requestToken;" +
       "headers['Idempotency-Key'] = crypto.randomUUID(); }" +
       "const r = await fetch(rota, { method, headers, body: JSON.stringify(corpo ?? undefined) });" +
-      "return [r.status, await r.json().catch(() => null)]; })(" + JSON.stringify([rota, metodo, corpo]) + ')');
+      "return [r.status, await r.json().catch(() => null)]; })(" + JSON.stringify([rota, metodo, corpo, versao]) + ')');
     const atendimento = '/api/admin/loja/atendimento';
     const [statusAtendimento, inicial] = await requisitar(a, atendimento);
     assert.equal(statusAtendimento, 200);
@@ -371,9 +380,67 @@ try {
       tipo: 'EntradaManual', quantidade: 2, condicaoDestino: 'Vendavel', semControleValidade: true, motivo: 'Primeiro estoque',
     }))[0], 201);
     assert.equal((await requisitar(a, rotaProduto + '/publicacao', 'PATCH', { publicado: true }))[0], 200);
+    await abrirCategorias();
+    const categoriaPublica = nome => c.ev(`[...document.querySelectorAll('.store-nav__dropdown a')].some(a => a.textContent.trim() === ${JSON.stringify(nome)})`);
+    await waitFor(() => categoriaPublica('Primeira categoria'), 'Categoria aparece na sessão pública já aberta');
+    await c.ev("Array.from(document.querySelectorAll('.store-nav__dropdown a')).find(a => a.textContent.trim() === 'Primeira categoria').click()");
+    await waitFor(() => c.ev(`new URL(location.href).searchParams.get('categoriaId') === ${JSON.stringify(categoria.id)}
+      && document.querySelector('main').textContent.includes('Primeiro produto')`), 'Filtro público da categoria');
+    const [, categoriasAtuais] = await requisitar(a, '/api/admin/categorias');
+    assert.equal((await requisitar(a, '/api/admin/categorias/' + categoria.id, 'PUT',
+      { nome: 'Categoria renomeada', ordemExibicao: 0 },
+      categoriasAtuais.find(item => item.id === categoria.id).versao))[0], 200);
+    await abrirCategorias();
+    await waitFor(() => categoriaPublica('Categoria renomeada'), 'Renomeação sem recarregar a vitrine');
+    assert.ok(await c.ev("document.querySelector('.store-nav__dropdown a[aria-current=true]').textContent.includes('Categoria renomeada')"));
+    await c.ev("Array.from(document.querySelectorAll('.store-nav__dropdown a')).find(a => a.textContent.trim() === 'Todos os produtos').click()");
+    await waitFor(() => c.ev("!new URL(location.href).searchParams.has('categoriaId')"), 'Retorno a todos os produtos');
+    const [vaziaStatus, vazia] = await requisitar(a, '/api/admin/categorias', 'POST',
+      { nome: 'Categoria vazia', ordemExibicao: 2 });
+    assert.equal(vaziaStatus, 201);
+    const rotaVazia = '/api/admin/categorias/' + vazia.id;
+    await abrirCategorias();
+    await waitFor(() => categoriaPublica('Categoria vazia'), 'Categoria ativa sem produtos permanece elegível');
+    const fecharCategorias = () => c.ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await fecharCategorias();
+    assert.equal((await requisitar(a, rotaVazia + '/status', 'PATCH', { ativa: false }))[0], 200);
+    await abrirCategorias();
+    await waitFor(async () => await categoriaPublica('Categoria renomeada') && !await categoriaPublica('Categoria vazia'),
+      'Categoria inativa sai do menu');
+    await fecharCategorias();
+    const [statusReativada, reativada] = await requisitar(a, rotaVazia + '/status', 'PATCH', { ativa: true });
+    assert.equal(statusReativada, 200);
+    await abrirCategorias();
+    await waitFor(() => categoriaPublica('Categoria vazia'), 'Categoria reativada volta ao menu');
+    await fecharCategorias();
+    assert.equal((await requisitar(a, rotaVazia, 'DELETE', undefined, reativada.versao))[0], 204);
+    await abrirCategorias();
+    await waitFor(async () => await categoriaPublica('Categoria renomeada') && !await categoriaPublica('Categoria vazia'),
+      'Exclusão permitida atualiza o menu');
     await c.ir('/produtos/' + produto.id);
     await waitFor(() => c.ev("document.querySelector('#product-name')?.textContent.includes('Primeiro produto')"
       + " && [...document.images].some(i => i.src.includes('/conteudo') && i.naturalWidth > 0)"), 'Primeiro produto na vitrine');
+    await c.ev(`localStorage.setItem('xaquiamuni:carrinho:v1', ${JSON.stringify(JSON.stringify([{
+      produtoId: produto.id, varianteId: variante, nome: produto.nome,
+      variante: null, imagem: null, precoCentavos: '1900', quantidade: 1,
+    }]))})`);
+    await c.ir('/checkout');
+    const radioCorreios = 'input[name=modalidade][value=Correios]';
+    await waitFor(() => c.ev(`!!document.querySelector(${JSON.stringify(radioCorreios)})`), 'Envio pelos Correios');
+    await c.ev(`document.querySelector(${JSON.stringify(radioCorreios)}).click()`);
+    const campoCep = '.campo-cep input';
+    await testarCampo(c, campoCep, '88504470', '88504-470');
+    await c.ev(`(() => {
+      const campos = document.querySelectorAll('.endereco-campos input');
+      for (const [indice, valor] of [[5, '123'], [6, 'Fundos']]) {
+        campos[indice].value = valor;
+        campos[indice].dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      document.querySelector('app-consulta-cep button').click();
+    })()`);
+    await waitFor(() => c.ev("document.querySelector('app-consulta-cep [role=status]')?.textContent.includes('Endereço atualizado')"), 'CEP preenchido no checkout');
+    assert.deepEqual(await c.ev("Array.from(document.querySelectorAll('.endereco-campos input'), i => i.value)"),
+      ['88504-470', 'SC', 'Lages', 'Santa Helena', 'Rua Salvador', '123', 'Fundos']);
     const { navegador, email, senha } = await cadastrarClienteDemonstracao();
     assert.equal((await requisitar(navegador, '/api/auth/login', 'POST', { email, senha }))[0], 204);
     const [statusPedido, pedido] = await requisitar(navegador, '/api/pedidos', 'POST', {
@@ -1219,6 +1286,18 @@ try {
           && [...document.querySelectorAll('main img')].some(img => img.complete && img.naturalWidth > 0)`), 'foto no tema ' + tema);
         const imagem = await c.ev("document.querySelector('main img').currentSrc");
         assert.ok(await c.ev('document.documentElement.scrollWidth <= innerWidth'));
+        await c.ev(`(() => {
+          const movel = innerWidth < 768;
+          const nav = document.querySelector('.store-mobile-nav');
+          if (movel && !nav.open) nav.querySelector('summary').click();
+          document.querySelector(movel ? '.store-mobile-nav__categories summary' : '.store-nav__categories summary').click();
+        })()`);
+        await waitFor(() => c.ev(`!!document.querySelector(innerWidth < 768
+          ? '.store-mobile-nav__categories[open] a[href*="categoriaId"]'
+          : '.store-nav__categories[open] a[href*="categoriaId"]')`), 'Categorias no tema ' + tema + ' / ' + width);
+        assert.ok(await c.ev('document.documentElement.scrollWidth <= innerWidth'));
+        await c.ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+        assert.ok(await c.ev("!document.querySelector('.store-nav__categories[open], .store-mobile-nav__categories[open]')"));
         await call('Network.setBlockedURLs', { urls: [imagem] }, c.sessionId);
         try {
           await c.ir('/produtos/' + vizinho.id);

@@ -17,7 +17,7 @@ describe('CatalogoPublicoService', () => {
 
   afterEach(() => http.verify());
 
-  it('loads categories from the public endpoint and shares the cached response', () => {
+  it('shares in-flight loads and fetches categories again after the response', () => {
     const categories: CategoriaCatalogoPublico[] = [
       { id: 'cat-1', nome: 'Sabonetes artesanais', descricao: null },
     ];
@@ -34,6 +34,9 @@ describe('CatalogoPublicoService', () => {
     expect(firstResult).toEqual(categories);
     expect(secondResult).toEqual(categories);
     http.expectNone('/api/catalogo/categorias');
+    service.listarCategorias().subscribe((result) => (secondResult = result));
+    http.expectOne('/api/catalogo/categorias').flush([{ ...categories[0], nome: 'Renomeada' }]);
+    expect(secondResult?.[0].nome).toBe('Renomeada');
   });
 
   it('sends search, category and pagination using the public contract', () => {

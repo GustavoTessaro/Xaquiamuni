@@ -1,4 +1,4 @@
-param([switch]$ComDadosExemplo)
+param([switch]$ComDadosExemplo, [switch]$CepSimulado)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -38,7 +38,8 @@ try {
     if (-not (Test-Path -LiteralPath $executavel -PathType Leaf)) { throw 'Build .NET incompleto.' }
     $headAtual = git rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or $headAtual -ne $head) { throw 'HEAD mudou durante a compilacao.' }
-    dotnet $executavel $browser $sessao $inicio $branch $head $alteracoes $modo
+    $provedorCep = if ($CepSimulado) { 'mapas' } else { 'viacep' }
+    dotnet $executavel $browser $sessao $inicio $branch $head $alteracoes $modo $provedorCep
     $resultado = $LASTEXITCODE
     $preservarArtefatos = $resultado -eq 2
     exit $resultado

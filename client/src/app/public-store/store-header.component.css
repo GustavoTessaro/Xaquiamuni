@@ -207,7 +207,8 @@
 
 .store-nav__categories summary:focus-visible,
 .store-mobile-nav summary:focus-visible,
-.store-nav__dropdown a:focus-visible {
+.store-nav__dropdown :is(a, button):focus-visible,
+.store-mobile-nav__categories :is(a, button):focus-visible {
   outline: 2px solid var(--brand-focus);
   outline-offset: 4px;
 }
@@ -247,6 +248,23 @@
 
 .store-nav__dropdown span {
   color: var(--brand-muted);
+}
+
+.store-nav__dropdown,
+.store-mobile-nav__categories {
+  overflow-wrap: anywhere;
+}
+
+.store-nav__dropdown [aria-current],
+.store-mobile-nav__categories [aria-current] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.store-nav__dropdown button,
+.store-mobile-nav__categories button {
+  color: var(--brand-green);
+  text-decoration: underline;
 }
 
 .store-mobile-nav {

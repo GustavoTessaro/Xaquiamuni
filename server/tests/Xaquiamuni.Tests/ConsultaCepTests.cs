@@ -3,8 +3,10 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Xaquiamuni.Aplicacao.Pedidos;
 using Xaquiamuni.Infraestrutura.Persistencia;
+using Xaquiamuni.Tests.Integration;
 
 namespace Xaquiamuni.Tests;
 
@@ -53,12 +55,50 @@ public sealed class ConsultaCepTests
     }
 
     [Fact]
+    public async Task TimeoutDoTransporteNaoViraCepInexistenteNemEntraNoCache()
+    {
+        using var transporte = new Transporte("{}", simularTimeout: true);
+        using var consulta = new ConsultaViaCep(transporte);
+        for (var tentativa = 0; tentativa < 2; tentativa++)
+            Assert.Equal("cep_indisponivel", (await consulta.ConsultarAsync("88504-470", default)).Codigo);
+        Assert.Equal(2, transporte.Chamadas);
+    }
+
+    [Fact]
     public async Task PropagaCancelamentoDoCliente()
     {
         using var transporte = new Transporte("{}");
         using var consulta = new ConsultaViaCep(transporte);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => consulta.ConsultarAsync("01001000", new(true)));
         Assert.Equal(0, transporte.Chamadas);
+    }
+
+    [Fact]
+    public async Task OpcaoManualConsultaViaCepEnquantoAutomacaoFicaNosMapas()
+    {
+        using var transporte = new Transporte("""
+            {"cep":"88504-470","logradouro":"Rua Salvador","bairro":"Santa Helena","uf":"SC","localidade":"Lages","ibge":"4209300"}
+            """);
+        var services = new ServiceCollection();
+        using var viaCep = new ConsultaViaCep(transporte);
+        services.AddSingleton(viaCep);
+        services.AddScoped<IConsultaCep>(_ => new ConsultaCepMapas(
+            new Dictionary<string, string>(), new Dictionary<string, MunicipioPostal>()));
+        HostE2ECompra.ConfigurarCep(services, usarViaCep: false);
+        using (var automatizado = services.BuildServiceProvider())
+        using (var scope = automatizado.CreateScope())
+        {
+            var consulta = scope.ServiceProvider.GetRequiredService<IConsultaCep>();
+            Assert.Equal("cep_nao_encontrado", (await consulta.ConsultarAsync("88504-470", default)).Codigo);
+            Assert.Equal(0, transporte.Chamadas);
+        }
+        HostE2ECompra.ConfigurarCep(services, usarViaCep: true);
+        using var manual = services.BuildServiceProvider();
+        using var escopo = manual.CreateScope();
+        var resultado = await escopo.ServiceProvider.GetRequiredService<IConsultaCep>().ConsultarAsync("88504470", default);
+        Assert.Equal(new EnderecoCep("88504470", "SC", "Lages", "4209300", "Santa Helena", "Rua Salvador"), resultado.Endereco);
+        Assert.Equal("/ws/88504470/json/", transporte.Caminho);
+        Assert.Equal(1, transporte.Chamadas);
     }
 
     [Fact]
@@ -98,7 +138,8 @@ public sealed class ConsultaCepTests
         Assert.NotNull(limite.Headers.RetryAfter);
     }
 
-    private sealed class Transporte(string json, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler, IHttpClientFactory
+    private sealed class Transporte(string json, HttpStatusCode status = HttpStatusCode.OK, bool simularTimeout = false)
+        : HttpMessageHandler, IHttpClientFactory
     {
         public int Chamadas { get; private set; }
         public string? Caminho { get; private set; }
@@ -107,6 +148,7 @@ public sealed class ConsultaCepTests
         {
             Chamadas++;
             Caminho = request.RequestUri?.AbsolutePath;
+            if (simularTimeout) throw new TaskCanceledException("Prazo do transporte esgotado.");
             return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(json) });
         }
     }

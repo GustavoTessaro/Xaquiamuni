@@ -1,9 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { vi } from 'vitest';
 import { AuthService, AuthSession } from '../core/auth/auth.service';
-import { CatalogoPublicoService } from './catalogo-publico.service';
+import { CategoriaCatalogoPublico, CatalogoPublicoService } from './catalogo-publico.service';
 import { StoreHeaderComponent } from './store-header.component';
 
 describe('StoreHeaderComponent', () => {
@@ -86,6 +86,34 @@ describe('StoreHeaderComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Criar conta');
     expect(fixture.nativeElement.querySelector('.store-account__logout')).toBeNull();
     expect(fixture.nativeElement.querySelector('.store-nav a[href="/produtos"]')).not.toBeNull();
+  });
+
+  it('distinguishes loading, error and an empty list, and retries from the menu', () => {
+    const primeira = new Subject<CategoriaCatalogoPublico[]>();
+    const segunda = new Subject<CategoriaCatalogoPublico[]>();
+    const listarCategorias = vi.fn().mockReturnValueOnce(primeira).mockReturnValueOnce(segunda);
+    TestBed.configureTestingModule({
+      imports: [StoreHeaderComponent],
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: { obterSessao: () => of(null) } },
+        { provide: CatalogoPublicoService, useValue: { listarCategorias } },
+      ],
+    });
+    fixture = TestBed.createComponent(StoreHeaderComponent);
+    fixture.detectChanges();
+    const menu = (fixture.nativeElement as HTMLElement).querySelector('.store-nav__dropdown')!;
+    expect(menu.textContent).toContain('Carregando categorias');
+    expect(menu.textContent).not.toContain('Nenhuma categoria');
+    primeira.error(new Error('indisponível'));
+    fixture.detectChanges();
+    expect(menu.textContent).toContain('Não foi possível carregar');
+    expect(menu.textContent).not.toContain('Nenhuma categoria');
+    menu.querySelector('button')!.click();
+    segunda.next([]);
+    segunda.complete();
+    fixture.detectChanges();
+    expect(menu.textContent).toContain('Nenhuma categoria disponível');
   });
 
   it('uses one accessible categories disclosure and closes on Escape or an outside click', async () => {

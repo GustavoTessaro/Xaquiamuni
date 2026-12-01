@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, shareReplay } from 'rxjs';
+import { Observable, share } from 'rxjs';
 
 export interface CategoriaCatalogoPublico {
   id: string;
@@ -122,13 +122,11 @@ export interface ProdutoCatalogoDetalhe {
 @Injectable({ providedIn: 'root' })
 export class CatalogoPublicoService {
   private readonly http = inject(HttpClient);
-  private categoriasCache?: Observable<CategoriaCatalogoPublico[]>;
+  private readonly categorias = this.http
+    .get<CategoriaCatalogoPublico[]>('/api/catalogo/categorias').pipe(share());
 
   listarCategorias(): Observable<CategoriaCatalogoPublico[]> {
-    this.categoriasCache ??= this.http
-      .get<CategoriaCatalogoPublico[]>('/api/catalogo/categorias')
-      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
-    return this.categoriasCache;
+    return this.categorias;
   }
 
   listarProdutos(filtro: CatalogoPublicoFiltro = {}): Observable<CatalogoPublicoPagina> {
