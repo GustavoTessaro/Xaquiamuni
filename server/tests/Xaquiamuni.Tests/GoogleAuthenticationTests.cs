@@ -50,8 +50,8 @@ public class GoogleAuthenticationTests
     [InlineData("PublicOrigin", "https://localhost/#secret")]
     [InlineData("UpstreamHost", "https://api.example.invalid")]
     [InlineData("RegistrationEnabled", "true")]
-    [InlineData("LinkingEnabled", "true")]
-    [InlineData("LinkedLoginEnabled", "true")]
+    [InlineData("LinkingEnabled", "invalid-flag")]
+    [InlineData("LinkedLoginEnabled", "invalid-flag")]
     public void InvalidConfiguration_IsRejectedWithoutEchoingValues(string key, string? value)
     {
         var configuration = EnabledConfiguration();

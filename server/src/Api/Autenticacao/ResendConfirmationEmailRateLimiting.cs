@@ -13,6 +13,7 @@ public static class ResendConfirmationEmailRateLimiting
     public const string ForgotPasswordPolicyName = "forgot-password";
     public const string ResetPasswordPolicyName = "reset-password";
     public const string CepPolicyName = "consulta-cep";
+    internal const string GoogleLinkPolicyName = "google-link";
 
     private const string UnavailableIpPartition = "ip-unavailable";
 
@@ -43,6 +44,7 @@ public static class ResendConfirmationEmailRateLimiting
             options.AddPolicy(ResetPasswordPolicyName, httpContext =>
                 CreatePartition(httpContext, ResetPasswordPolicyName));
             options.AddPolicy(CepPolicyName, httpContext => CreatePartition(httpContext, CepPolicyName));
+            options.AddPolicy(GoogleLinkPolicyName, httpContext => CreatePartition(httpContext, GoogleLinkPolicyName));
         });
 
         return services;

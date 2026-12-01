@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,11 +32,24 @@ public static class AuthenticationConfiguration
                 options.SlidingExpiration = false;
                 options.Events.OnValidatePrincipal = async context =>
                 {
+                    var authenticatedWithGoogle = context.Principal?.HasClaim(
+                        ClaimTypes.AuthenticationMethod, GoogleCustomerAccounts.Provider) == true;
                     await SecurityStampValidator.ValidatePrincipalAsync(context)
                         .ConfigureAwait(false);
 
                     if (context.Principal is not null)
                     {
+                        if (authenticatedWithGoogle)
+                        {
+                            var roles = context.Principal.Identities
+                                .SelectMany(identity => identity.FindAll(identity.RoleClaimType)).ToArray();
+                            if (roles.Length != 1 || roles[0].Value != XaquiamuniRoles.Cliente)
+                            {
+                                context.RejectPrincipal();
+                                await context.HttpContext.SignOutAsync(CookieScheme).ConfigureAwait(false);
+                                return;
+                            }
+                        }
                         context.ShouldRenew = false;
                     }
                 };

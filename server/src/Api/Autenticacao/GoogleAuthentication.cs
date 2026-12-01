@@ -1,6 +1,9 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
@@ -9,13 +12,14 @@ namespace Xaquiamuni.Api.Autenticacao;
 internal sealed class GoogleAuthentication
 {
     internal const string Scheme = "GoogleOidc";
-    internal const string ExternalScheme = "GoogleTemporary";
+    internal static readonly string ExternalScheme = IdentityConstants.ExternalScheme;
     private const string Authority = "https://accounts.google.com";
     internal const string Start = "/api/auth/google/start";
+    internal const string LinkStart = "/api/auth/google/link";
     internal const string Callback = "/api/auth/google/callback";
     internal const string Complete = "/api/auth/google/complete";
     private const string ReturnKey = "return";
-    private static readonly TimeSpan AttemptLifetime = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan AttemptLifetime = TimeSpan.FromMinutes(5);
     private static readonly HashSet<string> ReturnPaths = new(StringComparer.Ordinal)
     {
         "/", "/produtos", "/carrinho", "/checkout", "/minha-conta"
@@ -25,23 +29,28 @@ internal sealed class GoogleAuthentication
     private readonly string? clientId;
     private readonly string? clientSecret;
     private readonly string? upstreamHost;
+    private readonly bool linkingEnabled;
+    private readonly bool linkedLoginEnabled;
 
     private GoogleAuthentication(Uri? origin = null, string? clientId = null, string? clientSecret = null,
-        string? upstreamHost = null)
+        string? upstreamHost = null, bool linkingEnabled = false, bool linkedLoginEnabled = false)
     {
         this.origin = origin;
         this.clientId = clientId;
         this.clientSecret = clientSecret;
         this.upstreamHost = upstreamHost;
+        this.linkingEnabled = linkingEnabled;
+        this.linkedLoginEnabled = linkedLoginEnabled;
     }
 
     internal static GoogleAuthentication Read(IConfiguration configuration)
     {
         var section = configuration.GetSection("Authentication:Google");
-        if (ReadFlag(section, "RegistrationEnabled") || ReadFlag(section, "LinkingEnabled")
-            || ReadFlag(section, "LinkedLoginEnabled"))
-            throw new InvalidOperationException("Os fluxos de conta Google ainda não estão disponíveis.");
+        if (ReadFlag(section, "RegistrationEnabled"))
+            throw new InvalidOperationException("O cadastro com Google ainda não está disponível.");
 
+        var linking = ReadFlag(section, "LinkingEnabled");
+        var linkedLogin = ReadFlag(section, "LinkedLoginEnabled");
         if (!ReadFlag(section, "Enabled"))
             return new();
 
@@ -63,7 +72,7 @@ internal sealed class GoogleAuthentication
             || !upstreamHost.Contains('.') || upstreamHost.Contains('*')))
             throw new InvalidOperationException("Configure UpstreamHost com o nome DNS do destino do proxy.");
 
-        return new(origin, clientId, secret, upstreamHost);
+        return new(origin, clientId, secret, upstreamHost, linking, linkedLogin);
     }
 
     private static bool IsCredential(string? value) =>
@@ -86,6 +95,8 @@ internal sealed class GoogleAuthentication
         // Hosting request-start logs include the raw query string of the OAuth callback.
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
         builder.Logging.AddFilter("Microsoft.AspNetCore.Authentication.OpenIdConnect", LogLevel.None);
+        if (linkingEnabled || linkedLoginEnabled)
+            builder.Services.AddScoped<GoogleCustomerAccounts>();
 
         builder.Services.AddAuthentication()
             .AddCookie(ExternalScheme, options =>
@@ -141,6 +152,8 @@ internal sealed class GoogleAuthentication
                     OnRedirectToIdentityProvider = context =>
                     {
                         context.ProtocolMessage.RedirectUri = new Uri(origin, Callback).AbsoluteUri;
+                        if (context.Properties.Items.ContainsKey(GoogleCustomerAccounts.Purpose))
+                            context.ProtocolMessage.Prompt = "select_account";
                         return Task.CompletedTask;
                     },
                     OnTokenValidated = context =>
@@ -155,12 +168,18 @@ internal sealed class GoogleAuthentication
 
                         return Task.CompletedTask;
                     },
-                    OnTicketReceived = context =>
+                    OnTicketReceived = async context =>
                     {
                         var claims = context.Principal!.Claims
                             .Where(claim => claim.Type is "sub" or "email" or "email_verified" or "name");
                         context.Principal = new ClaimsPrincipal(new ClaimsIdentity(claims, ExternalScheme));
-                        return Task.CompletedTask;
+                        if (!context.Properties!.Items.TryGetValue(GoogleCustomerAccounts.Purpose, out var purpose))
+                            return;
+
+                        context.HandleResponse();
+                        await context.HttpContext.SignOutAsync(ExternalScheme);
+                        var result = await CompleteAccountFlow(context, purpose);
+                        await result.ExecuteAsync(context.HttpContext);
                     },
                     OnAccessDenied = context =>
                     {
@@ -214,22 +233,47 @@ internal sealed class GoogleAuthentication
 
         app.MapPost(Start, async (HttpContext context) =>
         {
+            if (!linkedLoginEnabled && linkingEnabled)
+                return Results.NotFound();
+
             var destination = context.Request.Query["returnUrl"];
             if (destination.Count > 1 || (destination.Count == 1 && !ReturnPaths.Contains(destination[0]!)))
                 return Results.BadRequest();
 
             var properties = new AuthenticationProperties { RedirectUri = Complete };
             properties.Items[ReturnKey] = destination.Count == 0 ? "/" : destination[0];
-            try
-            {
-                await context.ChallengeAsync(Scheme, properties);
-            }
-            catch (Exception failure) when (IsUnavailable(failure))
-            {
-                await FinishFailure(context, StatusCodes.Status503ServiceUnavailable);
-            }
-            return Results.Empty;
+            if (linkedLoginEnabled)
+                properties.Items[GoogleCustomerAccounts.Purpose] = GoogleCustomerAccounts.Login;
+            return await ChallengeAsync(context, properties);
         }).AllowAnonymous().RequireXaquiamuniAntiforgery();
+
+        if (linkingEnabled)
+        {
+            app.MapPost(LinkStart, async (HttpContext context, GoogleCustomerAccounts accounts) =>
+            {
+                if (context.User.Identity?.IsAuthenticated != true)
+                    return Results.Unauthorized();
+                if (!context.Request.HasFormContentType
+                    || context.Request.ContentType?.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) != true)
+                    return Results.BadRequest();
+                var form = await context.Request.ReadFormAsync(context.RequestAborted);
+                var password = form["password"];
+                if (password.Count != 1 || password[0] is not { Length: > 0 and <= 1024 } secret)
+                    return Results.BadRequest();
+
+                var properties = new AuthenticationProperties { RedirectUri = Complete };
+                try
+                {
+                    var rejected = await accounts.AuthorizeLink(context, secret, properties);
+                    return rejected ?? await ChallengeAsync(context, properties);
+                }
+                catch (Exception failure) when (failure is SqlException or DbUpdateException)
+                {
+                    return AccountPersistenceFailure(context);
+                }
+            }).RequireRateLimiting(ResendConfirmationEmailRateLimiting.GoogleLinkPolicyName)
+                .RequireXaquiamuniAntiforgery();
+        }
 
         app.MapGet(Complete, async (HttpContext context) =>
         {
@@ -241,6 +285,49 @@ internal sealed class GoogleAuthentication
 
             return Results.LocalRedirect(destination);
         }).AllowAnonymous();
+    }
+
+    private async Task<IResult> CompleteAccountFlow(TicketReceivedContext context, string? purpose)
+    {
+        var http = context.HttpContext;
+        try
+        {
+            if (purpose == GoogleCustomerAccounts.Link && linkingEnabled)
+                return await http.RequestServices.GetRequiredService<GoogleCustomerAccounts>()
+                    .CompleteLink(http, context.Principal!, context.Properties!);
+
+            if (purpose == GoogleCustomerAccounts.Login && linkedLoginEnabled
+                && context.Properties!.Items.TryGetValue(ReturnKey, out var destination)
+                && destination is not null && ReturnPaths.Contains(destination))
+                return await http.RequestServices.GetRequiredService<GoogleCustomerAccounts>()
+                    .SignInLinked(http, context.Principal!, destination);
+        }
+        catch (Exception failure) when (failure is SqlException or DbUpdateException)
+        {
+            return AccountPersistenceFailure(http);
+        }
+
+        return Results.BadRequest();
+    }
+
+    private static IResult AccountPersistenceFailure(HttpContext context)
+    {
+        context.RequestServices.GetRequiredService<ILogger<GoogleAuthentication>>()
+            .LogWarning("Não foi possível concluir uma operação de conta com autenticação externa.");
+        return Results.StatusCode(StatusCodes.Status500InternalServerError);
+    }
+
+    private static async Task<IResult> ChallengeAsync(HttpContext context, AuthenticationProperties properties)
+    {
+        try
+        {
+            await context.ChallengeAsync(Scheme, properties);
+        }
+        catch (Exception failure) when (IsUnavailable(failure))
+        {
+            await FinishFailure(context, StatusCodes.Status503ServiceUnavailable);
+        }
+        return Results.Empty;
     }
 
     private static bool IsUnavailable(Exception? failure)

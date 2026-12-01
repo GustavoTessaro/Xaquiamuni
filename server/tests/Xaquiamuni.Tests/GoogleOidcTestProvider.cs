@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
@@ -15,16 +16,19 @@ internal sealed class GoogleOidcTestProvider : HttpMessageHandler
     internal const string Issuer = "https://accounts.google.com";
     internal const string ClientId = "synthetic.apps.googleusercontent.com";
     internal const string ClientSecret = "synthetic-client-secret";
-    private const string Code = "synthetic-single-use-code";
     private readonly RSA key = RSA.Create(2048);
     private readonly RSA wrongKey = RSA.Create(2048);
     private readonly string fault;
-    private Dictionary<string, string>? authorization;
-    private bool redeemed;
+    private readonly ConcurrentDictionary<string, Dictionary<string, string>> authorizations = new();
+    private int exchanges;
 
     internal GoogleOidcTestProvider(string fault = "") => this.fault = fault;
 
-    internal int ExchangeCount { get; private set; }
+    internal int ExchangeCount => exchanges;
+    internal string Subject { get; set; } = "synthetic-subject";
+    internal string? Email { get; set; } = "synthetic@example.invalid";
+    internal bool EmailVerified { get; set; } = true;
+    internal Func<CancellationToken, Task>? BeforeTokenResponse { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
@@ -49,7 +53,7 @@ internal sealed class GoogleOidcTestProvider : HttpMessageHandler
                     n = Base64UrlEncoder.Encode(publicKey.Modulus!), e = Base64UrlEncoder.Encode(publicKey.Exponent!)
                 } } });
             case "/authorize":
-                authorization = QueryHelpers.ParseQuery(request.RequestUri.Query)
+                var authorization = QueryHelpers.ParseQuery(request.RequestUri.Query)
                     .ToDictionary(pair => pair.Key, pair => pair.Value.ToString(), StringComparer.Ordinal);
                 Assert.Equal(ClientId, authorization["client_id"]);
                 Assert.Equal("code", authorization["response_type"]);
@@ -65,46 +69,53 @@ internal sealed class GoogleOidcTestProvider : HttpMessageHandler
                 {
                     ["state"] = fault == "state" ? "invalid-state" : authorization["state"]
                 };
-                callback.Add(fault == "cancel" ? "error" : "code", fault == "cancel" ? "access_denied" : Code);
+                var code = Guid.NewGuid().ToString("N");
+                if (fault != "cancel")
+                    authorizations[code] = authorization;
+                callback.Add(fault == "cancel" ? "error" : "code", fault == "cancel" ? "access_denied" : code);
                 return new HttpResponseMessage(HttpStatusCode.Redirect)
                 {
                     Headers = { Location = new Uri(QueryHelpers.AddQueryString(authorization["redirect_uri"], callback)) }
                 };
             case "/token":
-                ExchangeCount++;
+                Interlocked.Increment(ref exchanges);
                 Assert.Equal(HttpMethod.Post, request.Method);
                 var form = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(ct));
                 Assert.Equal(ClientSecret, form["client_secret"].ToString());
                 Assert.Equal(ClientId, form["client_id"].ToString());
                 Assert.Equal("authorization_code", form["grant_type"].ToString());
-                Assert.Equal(authorization!["redirect_uri"], form["redirect_uri"].ToString());
+                if (!authorizations.TryRemove(form["code"].ToString(), out var attempt))
+                    return Json(new { error = "invalid_grant" }, HttpStatusCode.BadRequest);
+                Assert.Equal(attempt["redirect_uri"], form["redirect_uri"].ToString());
                 var verifier = form["code_verifier"].ToString();
                 Assert.InRange(verifier.Length, 43, 128);
                 var challenge = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-                if (redeemed || form["code"] != Code || challenge != authorization["code_challenge"])
+                if (challenge != attempt["code_challenge"])
                     return Json(new { error = "invalid_grant" }, HttpStatusCode.BadRequest);
-                redeemed = true;
                 if (fault == "timeout")
                     await Task.Delay(Timeout.Infinite, ct);
                 if (fault == "unavailable")
                     return Json(new { error = "temporarily_unavailable" }, HttpStatusCode.ServiceUnavailable);
-                return Json(new { id_token = SignToken(), access_token = "synthetic-access-token", token_type = "Bearer" });
+                if (BeforeTokenResponse is not null)
+                    await BeforeTokenResponse(ct);
+                return Json(new { id_token = SignToken(attempt["nonce"]), access_token = "synthetic-access-token", token_type = "Bearer" });
             default:
                 throw new InvalidOperationException("Rota fora do provedor de testes.");
         }
     }
 
-    private string SignToken()
+    private string SignToken(string nonce)
     {
         var now = DateTime.UtcNow;
         var claims = new List<Claim>
         {
-            new("sub", "synthetic-subject"),
-            new("nonce", fault == "nonce" ? "invalid-nonce" : authorization!["nonce"]),
-            new("email", "synthetic@example.invalid"),
-            new("email_verified", "true", ClaimValueTypes.Boolean),
+            new("sub", Subject),
+            new("nonce", fault == "nonce" ? "invalid-nonce" : nonce),
+            new("email_verified", EmailVerified ? "true" : "false", ClaimValueTypes.Boolean),
             new("iat", EpochTime.GetIntDate(now.AddMinutes(-5)).ToString(), ClaimValueTypes.Integer64)
         };
+        if (Email is not null)
+            claims.Add(new("email", Email));
         if (fault is "azp" or "multiple-valid")
             claims.Add(new("azp", fault == "azp" ? "other-client" : ClientId));
         if (fault is "multiple" or "multiple-valid")
