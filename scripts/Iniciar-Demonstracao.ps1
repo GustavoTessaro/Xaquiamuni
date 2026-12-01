@@ -1,4 +1,4 @@
-param([switch]$ComDadosExemplo, [switch]$CepSimulado)
+param([switch]$ComDadosExemplo, [switch]$CepSimulado, [switch]$ViaCep)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -9,6 +9,10 @@ $artefatos = $null
 $preservarArtefatos = $false
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
+    if ($CepSimulado -and $ViaCep) {
+        throw 'Escolha somente uma opção de consulta de CEP.'
+    }
+
     $branch = git branch --show-current
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if (-not $branch) { $branch = 'HEAD destacado' }
@@ -38,7 +42,7 @@ try {
     if (-not (Test-Path -LiteralPath $executavel -PathType Leaf)) { throw 'Build .NET incompleto.' }
     $headAtual = git rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or $headAtual -ne $head) { throw 'HEAD mudou durante a compilacao.' }
-    $provedorCep = if ($CepSimulado) { 'mapas' } else { 'viacep' }
+    $provedorCep = if ($ViaCep) { 'viacep' } else { 'mapas' }
     dotnet $executavel $browser $sessao $inicio $branch $head $alteracoes $modo $provedorCep
     $resultado = $LASTEXITCODE
     $preservarArtefatos = $resultado -eq 2
