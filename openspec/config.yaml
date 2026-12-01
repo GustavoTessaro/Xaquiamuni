@@ -1,0 +1,28 @@
+schema: spec-driven
+
+context: |
+  Use docs/prd.md and docs/tdd.md as the authoritative product and technical references. OpenSpec records only approved, incremental changes and must not duplicate those documents or create conflicting requirements.
+  Follow AGENTS.md for approvals, phase boundaries, protected databases, test gates, Windows process safety, privacy, Azure access, Git restrictions, and reporting.
+  Record artifacts in Brazilian Portuguese and identify the current approved phase from the TDD before proposing work. A proposal is not approval to implement.
+
+rules:
+  proposal:
+    - State the current phase, explicit scope, exclusions, and traceability to the relevant PRD and TDD sections.
+    - Do not restate the PRD or TDD as OpenSpec requirements; include only requirements and decisions needed for this change.
+    - Do not begin implementation until a human explicitly approves the proposed change.
+    - Do not start F14.1.6.2.3 or F14.1.7.
+  tasks:
+    - Keep tasks incremental and limited to the explicitly approved phase; do not anticipate later phases.
+    - Name the exact verification gates and their required order; SQL and Chrome gates must never overlap.
+    - SQL integration tasks may use only fixture-created disposable databases and require nominal database inventories before and after the gate.
+    - Record expected results, observed results, durations, limitations, and pending approvals without claiming unrun checks passed.
+
+operations:
+  apply:
+    guidance:
+      - Confirm explicit human approval for this phase before changing application behavior or running its implementation tasks.
+      - Follow AGENTS.md and stop if a database inventory, disposable target, Azure authorization, or required approval is missing.
+  archive:
+    guidance:
+      - Do not archive or synchronize specifications before explicit human approval and completion of the applicable verification gates.
+      - Preserve the PRD and TDD as the authoritative sources; archive only the approved change artifacts.

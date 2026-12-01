@@ -379,6 +379,18 @@ flowchart LR
 
 A proposta prevê o domínio `xaquiamuni.com.br` e o subdomínio `api.xaquiamuni.com.br`, sujeitos a registro e configuração. A topologia de proxy busca preservar a mesma origem das requisições no navegador. Persistência de imagens, Data Protection, provisionamento ADMIN, migrations, DNS, segurança e disponibilidade dos workers precisam ser validados antes da operação real.
 
+## 🤖 Agentes de desenvolvimento
+
+O GitHub Copilot é o agente principal; Codex é a alternativa e OpenCode uma opção adicional. Todos devem seguir [`AGENTS.md`](AGENTS.md), com o PRD e o TDD como referências principais. As skills compartilhadas do OpenSpec ficam em `.agents/skills/` e atendem aos três agentes.
+
+O OpenSpec foi inicializado para GitHub Copilot, Codex e OpenCode, conforme os identificadores registrados em `.agents/skills/.openspec-target`. A integração de arquivos está preparada para os três; a execução nativa de Copilot e Codex não pôde ser validada neste ambiente: a extensão GitHub Copilot e o executável `codex` não foram encontrados no VS Code/PATH.
+
+Abra o OpenCode na raiz do repositório com `opencode`. Para consultar a etapa e seus bloqueios sem executar alterações, use `/estado-fase`. Os fluxos OpenSpec estão disponíveis como `/openspec-propose` no Copilot e OpenCode, e `$openspec-propose` no Codex. Só inicie uma etapa após aprovação humana explícita; não inicie a F14.1.6.2.3 nem a F14.1.7.
+
+No terminal, `openspec list` mostra mudanças ativas, `openspec list --specs` lista as especificações existentes e `openspec validate --all --no-interactive` valida os artefatos. O catálogo oficial do OpenCode lista `opencode/deepseek-v4.1-flash-free` como **DeepSeek V4.1 Flash Free**, com custo de entrada e saída igual a zero; esse identificador está definido como modelo padrão do projeto. A autenticação foi concluída manualmente sem créditos ou dados de pagamento, conforme informado pelo usuário. Em 01/12/2026, o usuário também confirmou uma análise somente de leitura do Xaquiamuni com DeepSeek V4.1 Flash Free no modo Plan, variante High. O resultado foi relatado como bem-sucedido; esta sessão não repetiu a chamada.
+
+**Pendências documentais da trilha Google (verificação em 01/12/2026):** o cabeçalho de `docs/tdd.md` ainda declara implementação até F13.2, embora o documento e o commit atual incluam detalhes de vinculação/login Google. Não foi localizado no TDD, README ou histórico consultado um resultado registrado dos gates específicos de F14.1.6.2.1 e F14.1.6.2.2, nem um registro explícito de aprovação humana da F14.1.6.2.2. Isso não prova que os gates ou a aprovação não ocorreram; seus resultados permanecem sem evidência documental consultável e não devem ser presumidos. Não atualizar o status dessas etapas nem iniciar F14.1.6.2.3 sem confirmação e aprovação humanas.
+
 ## 📚 Documentação
 
 | Documento | Conteúdo |
