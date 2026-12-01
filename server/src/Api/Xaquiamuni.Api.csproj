@@ -22,4 +22,22 @@
     <ProjectReference Include="..\Infraestrutura\Xaquiamuni.Infraestrutura.csproj" />
   </ItemGroup>
 
+  <Target Name="BuildAngularForPublish" AfterTargets="ComputeFilesToPublish">
+    <PropertyGroup>
+      <ClientDirectory>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..\..\client'))</ClientDirectory>
+      <AngularOutputDirectory>$(ClientDirectory)\dist\xaquiamuni\browser</AngularOutputDirectory>
+    </PropertyGroup>
+
+    <Exec WorkingDirectory="$(ClientDirectory)" Command="npm run build -- --configuration production" />
+
+    <ItemGroup>
+      <AngularDistFiles Include="$(AngularOutputDirectory)\**\*" />
+      <ResolvedFileToPublish Include="@(AngularDistFiles->'%(FullPath)')">
+        <RelativePath>wwwroot/%(AngularDistFiles.RecursiveDir)%(AngularDistFiles.Filename)%(AngularDistFiles.Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
 </Project>
