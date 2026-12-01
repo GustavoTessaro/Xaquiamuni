@@ -35,6 +35,8 @@ if (webSecurity is not null)
 builder.Services.AddInfrastructureServices(builder.Configuration, builder.Environment.IsProduction());
 builder.Services.AddProductImageCleanupWorker();
 builder.Services.AddXaquiamuniAuthentication();
+var googleAuthentication = GoogleAuthentication.Read(builder.Configuration);
+googleAuthentication.Configure(builder);
 builder.Services.AddXaquiamuniAntiforgery();
 builder.Services.AddXaquiamuniAuthorization();
 builder.Services.AddResendConfirmationEmailRateLimiting();
@@ -51,6 +53,7 @@ if (webSecurity is not null)
     app.UseForwardedHeaders();
 
 app.UseExceptionHandler();
+googleAuthentication.ProtectCallback(app);
 app.Use(async (context, next) =>
 {
     var path = context.Request.Path;
@@ -92,6 +95,7 @@ app.MapGet("/api/cep/{cep}", async (string cep, Xaquiamuni.Aplicacao.Pedidos.ICo
 }).AllowAnonymous().RequireRateLimiting(Xaquiamuni.Api.Autenticacao.ResendConfirmationEmailRateLimiting.CepPolicyName);
 app.MapXaquiamuniCsrfEndpoint();
 app.MapXaquiamuniAuthEndpoints();
+googleAuthentication.MapEndpoints(app);
 app.MapXaquiamuniAdminAuthEndpoints();
 app.MapAdminCategoriaEndpoints();
 app.MapAdminFornecedorEndpoints();

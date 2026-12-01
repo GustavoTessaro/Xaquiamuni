@@ -253,3 +253,22 @@ Publicar apenas a API. Configurar chaves persistentes de Data Protection protegi
 Os cinco avisos Angular do baseline são bundle inicial de **570,70 kB** para limite de **500 kB** e CSS de `admin-workspace` **4,37 kB**, `store-home` **4,50 kB**, `produto-detalhe` **4,80 kB** e `store-header` **5,78 kB**, com limite de **4 kB** por estilo.
 
 A F13.3 consolida o desenho vigente ao fim da F13.2. As tabelas de decisões, contratos e gates históricos anteriores permanecem consultáveis com `git show dd1ead4:docs/tdd.md`. O próximo documento planejado é o README da F13.4. A publicação continua prevista para a F14.
+
+## F14.1.6.2 · Autenticação Google
+
+A F14.1.6.1 foi aprovada localmente. A auditoria da F14.1.6.2 aprovou OpenID Connect no backend com Authorization Code e PKCE, preservando a autenticação tradicional e o cookie de sessão do Identity. O Google fica restrito a clientes. Administradores, funcionários e contas com papéis privilegiados ficam fora da integração.
+
+O vínculo identifica o titular pelo provedor e pelo `sub`, mediante autorização explícita do titular da conta local. Coincidências de e-mail e CPF seguem as regras de unicidade e exigem resolução pelo fluxo local. Novas contas mantêm cadastro complementar completo e confirmação local de e-mail. Contas exclusivamente Google são permitidas. A definição futura de senha exige prova Google recente e e-mail local confirmado. A recuperação tradicional exige senha local existente, e a desvinculação exige outro método utilizável.
+
+| Subetapa | Entrega planejada |
+| --- | --- |
+| F14.1.6.2.1 | Infraestrutura OIDC, configuração por ambiente, callback same-origin, identidade temporária e provedor determinístico exclusivo dos testes. |
+| F14.1.6.2.2 | Vinculação de clientes existentes com reautenticação local e prova Google. |
+| F14.1.6.2.3 | Cadastro de novos clientes pelo Google com dados completos e confirmação local. |
+| F14.1.6.2.4 | Gerenciamento de senha local, recuperação e desvinculação segura. |
+| F14.1.6.2.5 | Interface de login, cadastro e métodos de acesso em Minha conta, com acessibilidade e seis temas. |
+| F14.1.6.2.6 | Homologação integrada de segurança, rollback e validação manual em ambiente autorizado. |
+
+O middleware usa um ticket externo curto e separado da sessão local. `Authentication:Google` fica desativado por padrão. `RegistrationEnabled`, `LinkingEnabled` e `LinkedLoginEnabled` têm ativação reservada para as respectivas etapas. Qualquer migration exige justificativa e aprovação prévia.
+
+Com `Authentication:Google:Enabled=true`, fornecer `ClientId`, `ClientSecret` por configuração protegida e `PublicOrigin` com a origem HTTPS canônica. O callback público é `/api/auth/google/callback`. Se o rewrite substituir o cabeçalho Host, configurar o nome DNS exato do backend em `Authentication:Google:UpstreamHost` e incluí-lo em `AllowedHosts` em Production. Manter o redirecionamento do Google na origem pública e conferir que os logs da borda omitem a query do callback na homologação. A desativação de `Enabled` retira as rotas do fluxo na próxima inicialização.
