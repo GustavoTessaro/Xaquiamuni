@@ -324,7 +324,7 @@ export async function validarCorreios({ a, c, call, waitFor, dados, abrir, login
     await texto(a, 'Em preparação');
     const perdaPostagem = width === 375 ? a.perderResposta('/api/admin' + pedido + '/registrar-postagem') : null;
     await confirmar('Registrar postagem', 'Registrar postagem e baixar estoque', async () => {
-      assert.ok(await campo(a, 'form input[maxlength="60"]', 'SEDEX'));
+      assert.ok(await campo(a, 'form select', 'SEDEX'));
     });
     if (perdaPostagem) {
       await texto(a, 'Resultado incerto');

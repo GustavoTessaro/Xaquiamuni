@@ -81,7 +81,12 @@
                   </a>
                 </div>
                 <div>
-                  <p>{{ situacoes[pedido.situacao] }}</p>
+                  @if (pedido.situacao === 'AguardandoPagamento' && pedido.comprovantePixRecebido) {
+                    <p class="font-semibold">Aguardando conferência do PIX</p>
+                    <p class="text-sm">Comprovante recebido</p>
+                  } @else {
+                    <p>{{ situacoes[pedido.situacao] }}</p>
+                  }
                   <time class="text-sm text-slate-600" [attr.datetime]="pedido.criadoEmUtc">{{
                     pedido.criadoEmUtc | date: 'dd/MM/yyyy HH:mm'
                   }}</time>

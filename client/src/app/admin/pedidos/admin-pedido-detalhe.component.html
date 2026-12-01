@@ -178,13 +178,29 @@
                     <p>Confira se o valor entrou na conta bancária da loja antes de registrar a confirmação.</p>
                   }
                   @if (acao() === 'postagem') {
-                    <label class="grid gap-1">Serviço postal utilizado
-                      <input required maxlength="60" [readOnly]="operacaoPostalIncerta()" [value]="servicoPostal()" (input)="servicoPostal.set($any($event.target).value)" />
+                    <label class="grid min-w-0 gap-1 font-medium">Serviço postal utilizado
+                      <select #opcaoPostal required [disabled]="operacaoPostalIncerta()"
+                        [value]="opcaoServicoPostal()" (change)="opcaoServicoPostal.set(opcaoPostal.value)"
+                        class="min-h-11 w-full min-w-0 rounded-lg border border-[var(--admin-control)] bg-[var(--admin-field)] px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-focus)]">
+                        <option value="">Selecione o serviço</option>
+                        <option value="PAC">PAC</option>
+                        <option value="SEDEX">SEDEX</option>
+                        <option value="outros">Outros</option>
+                      </select>
                     </label>
+                    @if (opcaoServicoPostal() === 'outros') {
+                      <label class="grid min-w-0 gap-1 font-medium">Nome do serviço postal
+                        <input #outroServico required maxlength="60" [readOnly]="operacaoPostalIncerta()"
+                          [value]="servicoPostal()" (input)="servicoPostal.set(outroServico.value)"
+                          class="min-h-11 w-full min-w-0 rounded-lg border border-[var(--admin-control)] bg-[var(--admin-field)] px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-focus)]" />
+                      </label>
+                    }
                   }
                   @if (acao() === 'postagem' || acao() === 'rastreamento') {
-                    <label class="grid gap-1">Código de rastreamento {{ acao() === 'postagem' ? '(opcional)' : '' }}
-                      <input [required]="acao() === 'rastreamento'" maxlength="32" [readOnly]="operacaoPostalIncerta()" [value]="codigoPostal()" (input)="codigoPostal.set($any($event.target).value)" />
+                    <label class="grid min-w-0 gap-1 font-medium">Código de rastreamento {{ acao() === 'postagem' ? '(opcional)' : '' }}
+                      <input #codigoRastreamento [required]="acao() === 'rastreamento'" maxlength="32"
+                        [readOnly]="operacaoPostalIncerta()" [value]="codigoPostal()" (input)="codigoPostal.set(codigoRastreamento.value)"
+                        class="min-h-11 w-full min-w-0 rounded-lg border border-[var(--admin-control)] bg-[var(--admin-field)] px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-focus)]" />
                     </label>
                   }
                   @if ('declaracao' in confirmacao) {

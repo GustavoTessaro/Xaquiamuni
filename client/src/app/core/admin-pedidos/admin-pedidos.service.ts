@@ -14,6 +14,7 @@ export interface ResumoPedidoAdmin {
   prazoPagamentoEmUtc: string;
   totalCentavos: string;
   nomeCliente: string;
+  comprovantePixRecebido: boolean;
 }
 
 export interface PaginaPedidosAdmin {

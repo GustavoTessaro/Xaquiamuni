@@ -25,6 +25,7 @@ const resumo: ResumoPedidoAdmin = {
   prazoPagamentoEmUtc: prazo,
   totalCentavos: '9223372036854775807',
   nomeCliente: 'Cliente Teste',
+  comprovantePixRecebido: false,
 };
 const detalhe: DetalhePedidoAdmin = {
   cliente: { nome: 'Cliente Teste', email: 'cliente@example.test' },
@@ -119,6 +120,59 @@ describe('Pedidos administrativos', () => {
     expect(post.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-teste');
     return post;
   }
+
+  it.each([
+    ['AguardandoPagamento', true, 'Aguardando conferência do PIX'],
+    ['AguardandoPagamento', false, 'Aguardando pagamento'],
+    ['PagamentoConfirmado', true, 'Pagamento confirmado'],
+  ] as const)('exibe situação %s com comprovante recebido %s', async (situacao, comprovantePixRecebido, rotulo) => {
+    const harness = await RouterTestingHarness.create(caminho);
+    lista(1).flush(pagina(1, [{ ...resumo, situacao, comprovantePixRecebido }]));
+    harness.detectChanges();
+    const linha = harness.routeNativeElement!.querySelector('[aria-label="Pedidos encontrados"] li')!;
+    expect(linha.textContent).toContain(rotulo);
+    expect(linha.textContent!.includes('Comprovante recebido')).toBe(
+      situacao === 'AguardandoPagamento' && comprovantePixRecebido,
+    );
+  });
+
+  it('bloqueia a postagem de pedido postal aguardando pagamento', async () => {
+    const harness = await abrirPedido({ ...detalhe, pedido: { ...detalhe.pedido, modalidadeEntrega: 'Correios' } });
+    http.expectOne(`${api}/${id}/historico-rastreamento`).flush([]);
+    expect(harness.routeNativeElement!.querySelector('[data-acao=postagem]')).toBeNull();
+    expect(harness.routeNativeElement!.querySelector('[data-acao=pagamento]')).toBeTruthy();
+  });
+
+  it.each([['PAC', 'PAC'], ['SEDEX', 'SEDEX'], ['outros', 'SEDEX 10']])(
+    'envia a postagem com o serviço %s',
+    async (opcao, servico) => {
+      const harness = await abrirPedido({
+        ...detalhe, pedido: { ...detalhe.pedido, modalidadeEntrega: 'Correios', situacao: 'EmPreparacao' },
+      });
+      http.expectOne(`${api}/${id}/historico-rastreamento`).flush([]);
+      clicar(harness, 'Registrar postagem');
+      const formulario = harness.routeNativeElement!.querySelector('form')!;
+      const seletor = formulario.querySelector('select')!;
+      seletor.value = opcao;
+      seletor.dispatchEvent(new Event('change'));
+      harness.detectChanges();
+      const personalizado = formulario.querySelector<HTMLInputElement>('input[maxlength="60"]');
+      if (personalizado) {
+        personalizado.value = '  SEDEX 10  ';
+        personalizado.dispatchEvent(new Event('input'));
+      }
+      formulario.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+      formulario.dispatchEvent(new Event('submit', { cancelable: true }));
+      const post = enviarComando('registrar-postagem');
+      expect(post.request.body).toEqual({
+        confirmado: true, servicoPostalUtilizado: servico, codigoRastreamento: null,
+      });
+      post.flush({ id, situacao: 'Postado', repetida: false });
+      http.expectOne({ method: 'GET', url: `${api}/${id}` }).flush({
+        ...detalhe, pedido: { ...detalhe.pedido, modalidadeEntrega: 'Correios', situacao: 'Postado' },
+      });
+    },
+  );
 
   function abrirCancelamento(harness: RouterTestingHarness, motivo?: string) {
     clicar(harness, 'Cancelar pedido');

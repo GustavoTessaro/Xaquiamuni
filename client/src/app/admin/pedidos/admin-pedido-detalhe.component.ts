@@ -151,6 +151,7 @@ export class AdminPedidoDetalheComponent {
   protected readonly acao = signal<Acao | null>(null);
   protected readonly operacaoPostalIncerta = signal(false);
   protected readonly servicoPostal = signal('');
+  protected readonly opcaoServicoPostal = signal('');
   protected readonly codigoPostal = signal('');
   protected readonly conferido = signal(false);
   protected readonly motivo = signal('');
@@ -316,7 +317,8 @@ export class AdminPedidoDetalheComponent {
     const etag = estadoAntes.tipo === 'pronto' ? estadoAntes.dados.etag : null;
     const entregaPropria = acao === 'saidaPropria' || acao === 'recebimento' ||
       acao === 'postagem' || acao === 'rastreamento' || acao === 'entregaPostal';
-    const servico = this.servicoPostal().trim();
+    const opcao = this.opcaoServicoPostal();
+    const servico = opcao === 'outros' ? this.servicoPostal().trim() : opcao;
     const codigo = this.codigoPostal().trim();
     if (acao === 'postagem' && (!servico || servico.length > 60)) {
       this.erro.set('Informe o serviço postal utilizado, com até 60 caracteres.');
@@ -451,6 +453,7 @@ export class AdminPedidoDetalheComponent {
   private limparAcao(): void {
     this.operacaoPostalIncerta.set(false);
     this.servicoPostal.set('');
+    this.opcaoServicoPostal.set('');
     this.codigoPostal.set('');
     this.acao.set(null);
     this.conferido.set(false);

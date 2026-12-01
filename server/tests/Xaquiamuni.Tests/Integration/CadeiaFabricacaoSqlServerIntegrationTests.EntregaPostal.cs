@@ -57,6 +57,10 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
         }
 
         var aguardando = await VersaoAsync();
+        const string listaPendente = "/api/admin/pedidos?situacao=AguardandoPagamento";
+        var semComprovante = Assert.Single((await admin.Http.GetFromJsonAsync<JsonElement>(listaPendente))
+            .GetProperty("itens").EnumerateArray());
+        Assert.False(semComprovante.GetProperty("comprovantePixRecebido").GetBoolean());
         using var proibidoHistorico = await cliente.Http.GetAsync(rotaHistorico);
         Assert.Equal(HttpStatusCode.Forbidden, proibidoHistorico.StatusCode);
         using var pedidoInexistente = await admin.Http.GetAsync($"/api/admin/pedidos/{Guid.NewGuid():D}/historico-rastreamento");
@@ -81,6 +85,14 @@ public sealed partial class CadeiaFabricacaoSqlServerIntegrationTests
         using (var comprovante = await EnviarComprovanteAsync(cliente, rotaCliente + "/comprovante-pix",
             bytes, "teste.pdf", "application/pdf", await TokenComprovanteAsync(cliente)))
             Assert.Equal(HttpStatusCode.Created, comprovante.StatusCode);
+        var comComprovante = Assert.Single((await admin.Http.GetFromJsonAsync<JsonElement>(listaPendente))
+            .GetProperty("itens").EnumerateArray());
+        Assert.Equal(id, comComprovante.GetProperty("id").GetGuid());
+        Assert.Equal("AguardandoPagamento", comComprovante.GetProperty("situacao").GetString());
+        Assert.True(comComprovante.GetProperty("comprovantePixRecebido").GetBoolean());
+        using (var soComComprovante = await EscreverPostalAsync(admin, rota + "/registrar-postagem", corpo, await VersaoAsync()))
+            await ConferirErroPostalAsync(soComComprovante, 409, "estado_incompativel");
+        Assert.Empty(await db.MovimentosProdutoAcabado.Where(x => x.ReservaProdutoAcabadoId != null).ToListAsync());
         await admin.PostAsync<JsonElement>(rota + "/confirmar-pagamento", new { recebimentoConferido = true }, HttpStatusCode.OK);
         using (var semPreparacao = await EscreverPostalAsync(admin, rota + "/registrar-postagem", corpo, await VersaoAsync()))
             await ConferirErroPostalAsync(semPreparacao, 409, "estado_incompativel");

@@ -21,7 +21,8 @@ internal sealed class EfConsultaPedidosAdmin(XaquiamuniDbContext dbContext) : IC
             join perfil in dbContext.ClientePerfis on pedido.ClienteId equals perfil.UserId
             orderby pedido.CriadoEmUtc descending, pedido.Id descending
             select new ResumoPedidoAdmin(pedido.Id, pedido.Situacao, pedido.CriadoEmUtc,
-                pedido.PrazoPagamentoEmUtc, pedido.TotalCentavos, perfil.NomeCompleto, pedido.NumeroPublico)
+                pedido.PrazoPagamentoEmUtc, pedido.TotalCentavos, perfil.NomeCompleto, pedido.NumeroPublico,
+                dbContext.Set<ComprovantePixAtivo>().Any(comprovante => comprovante.PedidoId == pedido.Id))
         ).Skip(deslocamento).Take(limite).ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return new(pedidos, total);
