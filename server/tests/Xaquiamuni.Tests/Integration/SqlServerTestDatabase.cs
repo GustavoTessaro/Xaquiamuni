@@ -58,7 +58,8 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
         string? targetMigration = null,
         IDataProtectionProvider? dataProtectionProvider = null,
         IInterceptor? dbContextInterceptor = null,
-        bool semPix = false)
+        bool semPix = false,
+        bool bancoVazio = false)
     {
         var databaseName = $"{AlvoSqlE2E.Prefixo}{Guid.NewGuid():N}";
         var masterConnectionString = new SqlConnectionStringBuilder
@@ -84,6 +85,8 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
 
         try
         {
+            if (bancoVazio)
+                return database;
             await database.InitializeAsync(
                 failProfilePersistence,
                 failOutboxEnqueue,

@@ -1,9 +1,12 @@
 ﻿using System.Data;
 using Microsoft.EntityFrameworkCore;
+using System.Diagnostics;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Xaquiamuni.Aplicacao.Imagens;
+using Xaquiamuni.Infraestrutura.Operacao;
 using Xaquiamuni.Infraestrutura.Persistencia;
 
 namespace Xaquiamuni.Infraestrutura.Imagens;
@@ -82,6 +85,7 @@ public sealed class LimpezaImagensProduto(
                 db.Entry(pendente).Property(p => p.ProximaTentativaUtc).CurrentValue = relogio.GetUtcNow().AddMinutes(1);
                 await db.SaveChangesAsync(ct);
                 await transacao.CommitAsync(ct);
+                TelemetriaWorkers.RegistrarItens("image-cleanup", "rescheduled");
                 return;
             }
         }
@@ -89,6 +93,7 @@ public sealed class LimpezaImagensProduto(
         db.Remove(pendente);
         await db.SaveChangesAsync(ct);
         await transacao.CommitAsync(ct);
+        TelemetriaWorkers.RegistrarItens("image-cleanup", "handled");
         logger.LogInformation("Limpeza de imagem {LimpezaId} concluída com resultado {Resultado}.", id, resultado);
     }
 }
@@ -101,14 +106,29 @@ internal sealed class LimpezaImagensProdutoBackgroundService(
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
+            var inicio = Stopwatch.GetTimestamp();
+            var resultado = "completed";
             try
             {
                 await using var escopo = escopos.CreateAsyncScope();
                 await escopo.ServiceProvider.GetRequiredService<LimpezaImagensProduto>().ProcessarAsync(stoppingToken);
             }
-            catch (Exception erro) when (!stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
-                logger.LogWarning(erro, "O processamento das limpezas de imagens será retomado na próxima execução.");
+                resultado = "cancelled";
+                return;
+            }
+            catch (Exception erro)
+            {
+                resultado = "failed";
+                if (stoppingToken.IsCancellationRequested)
+                    return;
+                logger.LogWarning("O processamento das limpezas de imagens será retomado no próximo ciclo ({Tipo}, {Codigo}).",
+                    erro.GetType().Name, erro is SqlException sql ? sql.Number : erro.HResult);
+            }
+            finally
+            {
+                TelemetriaWorkers.RegistrarCiclo("image-cleanup", inicio, resultado);
             }
         }
     }

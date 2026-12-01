@@ -208,6 +208,49 @@ public sealed class AzureImagemSqlServerIntegrationTests
         }
     }
 
+    [SqlServerIntegrationFact]
+    public async Task FalhaPersistenteDeUmBlobNaoBloqueiaOutrasIntencoes()
+    {
+        await using var banco = await SqlServerTestDatabase.CreateAsync();
+        var relogio = new Relogio();
+        var bloqueada = ChaveArmazenamentoImagemProduto.Gerar();
+        var livre = ChaveArmazenamentoImagemProduto.Gerar();
+        var chamadasBloqueadas = 0;
+        var chamadasLivres = 0;
+        using var transporte = new ArmazenamentoAzureBlobImagemProdutoTests.Transporte((req, _) =>
+        {
+            Assert.Equal(HttpMethod.Delete, req.Method);
+            if (req.RequestUri!.AbsolutePath.EndsWith(bloqueada, StringComparison.Ordinal))
+            {
+                chamadasBloqueadas++;
+                return Task.FromResult(ArmazenamentoAzureBlobImagemProdutoTests.Erro(HttpStatusCode.Forbidden, "AuthorizationFailure"));
+            }
+            Assert.EndsWith(livre, req.RequestUri.AbsolutePath, StringComparison.Ordinal);
+            chamadasLivres++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted));
+        });
+        var armazenamento = transporte.Criar();
+        await using var db = banco.CreateVerificationContext();
+        var agora = relogio.GetUtcNow();
+        db.Add(new LimpezaImagemProduto(Guid.NewGuid(), bloqueada, agora.AddSeconds(-2)));
+        db.Add(new LimpezaImagemProduto(Guid.NewGuid(), livre, agora.AddSeconds(-1)));
+        await db.SaveChangesAsync();
+        await Processar();
+        Assert.Equal(bloqueada, (await db.Set<LimpezaImagemProduto>().AsNoTracking().SingleAsync()).Chave);
+        relogio.Avancar(TimeSpan.FromMinutes(2));
+        await Processar();
+        Assert.Equal(1, chamadasLivres);
+        Assert.Equal(2, chamadasBloqueadas);
+        Assert.Equal(1, await db.Set<LimpezaImagemProduto>().CountAsync());
+
+        async Task Processar()
+        {
+            await using var contexto = banco.CreateVerificationContext();
+            await new LimpezaImagensProduto(contexto, armazenamento, relogio, NullLogger<LimpezaImagensProduto>.Instance)
+                .ProcessarAsync(default);
+        }
+    }
+
     private sealed class Relogio : TimeProvider
     {
         private DateTimeOffset agora = DateTimeOffset.UtcNow;

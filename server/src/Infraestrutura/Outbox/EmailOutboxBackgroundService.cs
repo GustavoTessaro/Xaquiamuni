@@ -1,8 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xaquiamuni.Aplicacao.Outbox;
+using Xaquiamuni.Infraestrutura.Operacao;
 
 namespace Xaquiamuni.Infraestrutura.Outbox;
 
@@ -34,17 +36,25 @@ public sealed class EmailOutboxBackgroundService : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
+            var inicio = Stopwatch.GetTimestamp();
+            var resultado = "completed";
             try
             {
                 await ProcessCycleAsync(options, stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
+                resultado = "cancelled";
                 return;
             }
-            catch (Exception)
+            catch (Exception erro)
             {
-                _logger.LogError("Email outbox polling cycle failed.");
+                resultado = "failed";
+                _logger.LogError("Email outbox polling cycle failed ({FailureType}).", erro.GetType().Name);
+            }
+            finally
+            {
+                TelemetriaWorkers.RegistrarCiclo("email-outbox", inicio, resultado);
             }
 
             try
@@ -127,14 +137,16 @@ public sealed class EmailOutboxBackgroundService : BackgroundService
             try
             {
                 await dispatcher.ProcessAsync(claim, stoppingToken).ConfigureAwait(false);
+                TelemetriaWorkers.RegistrarItens("email-outbox", "handled");
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception erro)
             {
-                _logger.LogError("Email outbox message processing failed.");
+                TelemetriaWorkers.RegistrarItens("email-outbox", "failed");
+                _logger.LogError("Email outbox message processing failed ({FailureType}).", erro.GetType().Name);
             }
 
             processedCount++;

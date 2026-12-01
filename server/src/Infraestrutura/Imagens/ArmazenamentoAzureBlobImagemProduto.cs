@@ -13,6 +13,9 @@ public sealed class ArmazenamentoAzureBlobImagemProduto(BlobContainerClient cont
     private const string MetadadoOperacao = "uploadoperation";
     private static readonly TimeSpan Limite = TimeSpan.FromSeconds(8);
 
+    public async Task VerificarAcessoAsync(CancellationToken ct) =>
+        _ = await ExecutarAsync(token => container.GetPropertiesAsync(cancellationToken: token), ct);
+
     public Task ArmazenarAsync(string chave, Stream conteudo, CancellationToken cancellationToken = default) =>
         ArmazenarAsync(chave, conteudo, Guid.NewGuid(), cancellationToken);
 

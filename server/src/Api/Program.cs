@@ -5,6 +5,7 @@ using Xaquiamuni.Api.Estoque;
 using Xaquiamuni.Api.Dashboard;
 using Xaquiamuni.Api.Financeiro;
 using Xaquiamuni.Api.Middleware;
+using Xaquiamuni.Api.Operacao;
 using Xaquiamuni.Api.Pedidos;
 using Xaquiamuni.Api.Autorizacao;
 using Xaquiamuni.Infraestrutura;
@@ -23,6 +24,8 @@ if (builder.Environment.IsProduction())
 builder.Services.AddOpenApi();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddProblemDetails();
+builder.Services.AddSingleton<Prontidao>();
+builder.Services.AddScoped<ISondagemSql, SondagemSql>();
 var dataProtection = builder.Services.AddDataProtection();
 if (webSecurity is not null)
 {
@@ -66,12 +69,12 @@ app.Use(async (context, next) =>
 });
 
 app.UseHttpsRedirection();
+Prontidao.Mapear(app);
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 app.MapGet("/api/cep/{cep}", async (string cep, Xaquiamuni.Aplicacao.Pedidos.IConsultaCep consulta,
     HttpContext contexto, CancellationToken ct) =>
 {
