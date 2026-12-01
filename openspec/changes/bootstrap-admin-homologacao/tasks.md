@@ -2,13 +2,13 @@
 
 ## 1. Endurecer a ferramenta de bootstrap
 
-- [ ] 1.1 Restringir `DestinoBootstrap` ao servidor `xaquiamunidb.database.windows.net` e banco `XaquiamuniDB`, exigir autenticação Entra interativa, TLS verificado e recusar senha/usuário SQL; adicionar testes para host, banco e autenticação inválidos e confirmar que os destinos locais/de teste continuam protegidos.
-- [ ] 1.2 Remover e-mail e quaisquer credenciais da saída do console; manter senha sem eco e erro genérico sem detalhes sensíveis; adicionar teste que verifica a ausência de e-mail e senha em toda saída normal e de falha.
-- [ ] 1.3 Preservar a validação do schema/histórico completo, estado de zero ADMIN, recusa de conta conflitante, transação serializável, lock e idempotência; executar `BootstrapAdminSqlServerIntegrationTests` somente na fixture descartável, com inventário nominal local completo antes/depois, usando `XAQUIAMUNI_RUN_SQLSERVER_INTEGRATION=1`, removendo a variável ao terminar. SQL deve terminar antes de qualquer gate Chrome.
+- [x] 1.1 Restringir `DestinoBootstrap` ao servidor `xaquiamunidb.database.windows.net` e banco `XaquiamuniDB`, exigir autenticação Entra interativa, TLS verificado e recusar senha/usuário SQL; adicionar testes para host, banco e autenticação inválidos e confirmar que os destinos locais/de teste continuam protegidos.
+- [x] 1.2 Remover e-mail e quaisquer credenciais da saída do console; manter senha sem eco e erro genérico sem detalhes sensíveis; adicionar teste que verifica a ausência de e-mail e senha em toda saída normal e de falha.
+- [x] 1.3 Preservar a validação do schema/histórico completo, estado de zero ADMIN, recusa de conta conflitante, transação serializável, lock e idempotência; executar `BootstrapAdminSqlServerIntegrationTests` somente na fixture descartável, com inventário nominal local completo antes/depois, usando `XAQUIAMUNI_RUN_SQLSERVER_INTEGRATION=1`, removendo a variável ao terminar. SQL deve terminar antes de qualquer gate Chrome.
 
 ## 2. Formalizar a exceção operacional estreita
 
-- [ ] 2.1 Atualizar `AGENTS.md` e `docs/tdd.md` para permitir somente um bootstrap de ADMIN em `XaquiamuniDB` de homologação, sem ampliar a exceção de migration, permitir seeds/testes Azure, alterar outros bancos ou conceder DDL/runtime; validar a documentação e manter a produção fora do escopo.
+- [x] 2.1 Atualizar `AGENTS.md` e `docs/tdd.md` para permitir somente um bootstrap de ADMIN em `XaquiamuniDB` de homologação, sem ampliar a exceção de migration, permitir seeds/testes Azure, alterar outros bancos ou conceder DDL/runtime; validar a documentação e manter a produção fora do escopo.
 
 ## 3. Executar o gate autorizado de homologação
 

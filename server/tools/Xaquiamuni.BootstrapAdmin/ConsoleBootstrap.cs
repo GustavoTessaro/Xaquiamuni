@@ -69,7 +69,7 @@ internal static class ConsoleBootstrap
         saida.Write("E-mail do administrador: ");
         var email = Provisionamento.ValidarEmail(lerLinha());
         saida.WriteLine(JsonSerializer.Serialize(new { ambiente = "Production", servidor = alvo.Servidor,
-            banco = alvo.Banco, operacao = "criar-primeiro-admin", email }));
+            banco = alvo.Banco, operacao = "criar-primeiro-admin" }));
         saida.Write("Digite o nome exato do banco para confirmar: ");
         if (!string.Equals(lerLinha(), alvo.Banco, StringComparison.Ordinal))
             throw new RecusaBootstrap("Confirmação recusada. Nenhuma escrita foi realizada.");
@@ -88,9 +88,7 @@ internal static class ConsoleBootstrap
             ambiente = "Production",
             servidor = resultado.Alvo.Servidor,
             banco = resultado.Alvo.Banco,
-            principalSql = resultado.Alvo.Operador,
-            resultado = resultado.Estado,
-            usuarioId = resultado.Usuario
+            resultado = resultado.Estado
         }));
         return resultado.Estado is "criado" or "ja-existe" ? 0 : 2;
     }

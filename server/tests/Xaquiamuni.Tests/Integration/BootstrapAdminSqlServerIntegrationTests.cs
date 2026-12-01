@@ -51,6 +51,33 @@ public sealed class BootstrapAdminSqlServerIntegrationTests
     }
 
     [SqlServerIntegrationFact]
+    public async Task SaidaOperacionalNaoContemEmailOuSenha()
+    {
+        await using var banco = await SqlServerTestDatabase.CreateAsync(semPix: true);
+        await using var services = Servicos(banco).BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var ferramenta = scope.ServiceProvider.GetRequiredService<Provisionamento>();
+        using var saida = new StringWriter();
+
+        var dados = new Queue<string>([Email, banco.NomeBanco, Senha, Senha + "diferente"]);
+        Assert.Equal(2, await ConsoleBootstrap.ExecutarAsync(["--apply"], saida,
+            (_, ct) => ConsoleBootstrap.OperarAsync(ferramenta, false, saida,
+                () => dados.Dequeue(), _ => dados.Dequeue(), ct)));
+        Assert.DoesNotContain(Email, saida.ToString());
+        Assert.DoesNotContain(Senha, saida.ToString());
+
+        saida.GetStringBuilder().Clear();
+        dados = new Queue<string>([Email, banco.NomeBanco, Senha, Senha]);
+        Assert.Equal(0, await ConsoleBootstrap.ExecutarAsync(["--apply"], saida,
+            (_, ct) => ConsoleBootstrap.OperarAsync(ferramenta, false, saida,
+                () => dados.Dequeue(), _ => dados.Dequeue(), ct)));
+        Assert.DoesNotContain(Email, saida.ToString());
+        Assert.DoesNotContain(Senha, saida.ToString());
+        Assert.DoesNotContain("\"usuarioId\"", saida.ToString());
+        Assert.DoesNotContain("\"principalSql\"", saida.ToString());
+    }
+
+    [SqlServerIntegrationFact]
     public async Task MigrationsPendentesESchemaAusenteBloqueiam()
     {
         await using var pendente = await SqlServerTestDatabase.CreateAsync(

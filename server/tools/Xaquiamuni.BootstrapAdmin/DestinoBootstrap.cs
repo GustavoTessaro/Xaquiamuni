@@ -6,6 +6,8 @@ namespace Xaquiamuni.BootstrapAdmin;
 
 internal sealed class DestinoBootstrap
 {
+    private const string ServidorHomologacao = "xaquiamunidb.database.windows.net";
+    private const string BancoHomologacao = "XaquiamuniDB";
     private const string SufixoAzure = ".database.windows.net";
     private readonly string _servidor;
     private readonly string _banco;
@@ -24,6 +26,8 @@ internal sealed class DestinoBootstrap
     internal static DestinoBootstrap Configurar(string? ambiente, string? servidor, string? banco, string? conexao)
     {
         if (ambiente != "Production" || servidor is null || banco is null || conexao is null
+            || !string.Equals(servidor, ServidorHomologacao, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(banco, BancoHomologacao, StringComparison.Ordinal)
             || !Regex.IsMatch(servidor, @"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.database\.windows\.net\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
             || !Regex.IsMatch(banco, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z")
@@ -33,20 +37,16 @@ internal sealed class DestinoBootstrap
         var sql = new SqlConnectionStringBuilder(conexao);
         var entrada = new DbConnectionStringBuilder { ConnectionString = conexao };
         var chaves = new HashSet<string>(
-            ["Server", "Database", "Authentication", "Encrypt", "TrustServerCertificate", "User ID"],
+            ["Server", "Database", "Authentication", "Encrypt", "TrustServerCertificate"],
             StringComparer.OrdinalIgnoreCase);
-        var gerenciada = sql.Authentication is SqlAuthenticationMethod.ActiveDirectoryManagedIdentity
-            or SqlAuthenticationMethod.ActiveDirectoryMSI;
         if (!entrada.Keys.Cast<string>().All(chaves.Contains)
             || !entrada.ContainsKey("Server") || !entrada.ContainsKey("Database")
             || !(string.Equals(sql.DataSource, servidor, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(sql.DataSource, $"tcp:{servidor},1433", StringComparison.OrdinalIgnoreCase))
             || sql.InitialCatalog != banco || sql.TrustServerCertificate
             || sql.Encrypt == SqlConnectionEncryptOption.Optional
-            || (!gerenciada && sql.Authentication != SqlAuthenticationMethod.ActiveDirectoryInteractive)
-            || (!string.IsNullOrEmpty(sql.UserID) && (!gerenciada
-                || !Guid.TryParseExact(sql.UserID, "D", out var id) || id == Guid.Empty)))
-            throw new RecusaBootstrap("Conexão deve usar TLS verificado e identidade Entra permitida no destino declarado.");
+            || sql.Authentication != SqlAuthenticationMethod.ActiveDirectoryInteractive)
+            throw new RecusaBootstrap("Conexão deve usar TLS verificado e autenticação Entra interativa no alvo aprovado.");
 
         sql.Pooling = false;
         sql.ConnectRetryCount = 0;
